@@ -1,5 +1,7 @@
 import { useMemo, useState } from 'react';
 import {
+  buildLocalTimestamp,
+  formatLocalTime,
   formatMacro,
   normalizeNutrition,
   sumFoodItemsNutrition,
@@ -45,6 +47,15 @@ export function DraftEditorModal({
   onConfirm,
 }: DraftEditorModalProps) {
   const [mealType, setMealType] = useState<MealType>(initialDraft.mealType);
+  const [draftDateKey, setDraftDateKey] = useState<string>(
+    initialDraft.dateKey
+  );
+  const [draftTime, setDraftTime] = useState<string>(() =>
+    formatLocalTime(initialDraft.timestamp)
+  );
+  const [saveThumbnail, setSaveThumbnail] = useState<boolean>(() =>
+    Boolean(initialDraft.thumbnailDataUrl)
+  );
   const [items, setItems] = useState<FoodItem[]>(() =>
     initialDraft.items.length > 0 ? initialDraft.items : [createBlankFoodItem()]
   );
@@ -110,12 +121,23 @@ export function DraftEditorModal({
       return;
     }
 
+    const nextDateKey = draftDateKey || initialDraft.dateKey;
+    const nextTimestamp = buildLocalTimestamp(
+      nextDateKey,
+      draftTime || formatLocalTime(initialDraft.timestamp)
+    );
+
     try {
       setIsSubmitting(true);
       await onConfirm({
         ...initialDraft,
+        dateKey: nextDateKey,
+        timestamp: nextTimestamp,
         mealType,
         items: cleanedItems,
+        thumbnailDataUrl: saveThumbnail
+          ? initialDraft.thumbnailDataUrl
+          : undefined,
       });
     } finally {
       setIsSubmitting(false);
@@ -164,6 +186,43 @@ export function DraftEditorModal({
               ))}
             </div>
           </fieldset>
+
+          <div className="datetime-inputs">
+            <label className="input-field">
+              <span>记录日期</span>
+              <input
+                type="date"
+                value={draftDateKey}
+                onChange={(e) => setDraftDateKey(e.target.value)}
+              />
+            </label>
+            <label className="input-field">
+              <span>记录时间</span>
+              <input
+                type="time"
+                value={draftTime}
+                onChange={(e) => setDraftTime(e.target.value)}
+              />
+            </label>
+          </div>
+
+          {initialDraft.thumbnailDataUrl && (
+            <div className="draft-thumbnail-section">
+              <img
+                src={initialDraft.thumbnailDataUrl}
+                alt="餐食缩略图"
+                className="draft-thumbnail-preview"
+              />
+              <label className="draft-thumbnail-toggle">
+                <input
+                  type="checkbox"
+                  checked={saveThumbnail}
+                  onChange={(e) => setSaveThumbnail(e.target.checked)}
+                />
+                <span>保存压缩缩略图</span>
+              </label>
+            </div>
+          )}
 
           <div className="draft-items-list">
             {items.map((item, index) => (

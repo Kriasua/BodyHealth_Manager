@@ -17,6 +17,10 @@ import type {
 } from '../domain/types';
 import { useOnlineStatus } from '../pwa/useOnlineStatus';
 import { createIndexedDbRepository } from '../storage/db';
+import {
+  AiRecognitionModal,
+  type AiRecognitionResult,
+} from './AiRecognitionModal';
 import { ByokSettingsSection } from './ByokSettingsSection';
 import { DailySummaryCard } from './DailySummaryCard';
 import { DailyTargetSettingsSection } from './DailyTargetSettingsSection';
@@ -53,6 +57,7 @@ export function App({
   const [meals, setMeals] = useState<Meal[]>([]);
   const [byokConfig, setByokConfig] = useState<ByokConfig | null>(null);
   const [showAiConfigPrompt, setShowAiConfigPrompt] = useState(false);
+  const [showAiModal, setShowAiModal] = useState(false);
   const [activeDraft, setActiveDraft] = useState<RecognitionDraft | null>(null);
   const [selectedMeal, setSelectedMeal] = useState<Meal | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -143,6 +148,22 @@ export function App({
       return;
     }
     setShowAiConfigPrompt(false);
+    setShowAiModal(true);
+  }
+
+  function handleAiRecognized(result: AiRecognitionResult) {
+    setShowAiModal(false);
+    const currentNow = now();
+    setActiveDraft({
+      mealType: recommendMealType(currentNow),
+      dateKey,
+      timestamp: buildLocalTimestamp(
+        dateKey,
+        formatLocalTime(currentNow.toISOString())
+      ),
+      items: result.items,
+      thumbnailDataUrl: result.thumbnailDataUrl,
+    });
   }
 
   async function handleConfirmDraft(draft: RecognitionDraft) {
@@ -338,6 +359,14 @@ export function App({
             </button>
           </div>
         </nav>
+      )}
+
+      {showAiModal && byokConfig && (
+        <AiRecognitionModal
+          byokConfig={byokConfig}
+          onClose={() => setShowAiModal(false)}
+          onRecognized={handleAiRecognized}
+        />
       )}
 
       {activeDraft && (
