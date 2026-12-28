@@ -35,6 +35,7 @@ export interface StorageRepository {
   deleteMeal(id: string): Promise<void>;
   getByokConfig(): Promise<ByokConfig | null>;
   saveByokConfig(config: ByokConfig): Promise<void>;
+  clearByokConfig(): Promise<void>;
   close(): void;
 }
 
@@ -203,6 +204,13 @@ export function createIndexedDbRepository(
     await transactionDone(tx);
   }
 
+  async function clearByokConfig(): Promise<void> {
+    const db = await getDb();
+    const tx = db.transaction(STORE_SETTINGS, 'readwrite');
+    tx.objectStore(STORE_SETTINGS).delete(KEY_BYOK_CONFIG);
+    await transactionDone(tx);
+  }
+
   function close(): void {
     if (!dbPromise) return;
     const current = dbPromise;
@@ -220,6 +228,7 @@ export function createIndexedDbRepository(
     deleteMeal,
     getByokConfig,
     saveByokConfig,
+    clearByokConfig,
     close,
   };
 }
