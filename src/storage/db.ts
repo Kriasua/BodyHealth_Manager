@@ -1,0 +1,225 @@
+import { DEFAULT_DAILY_TARGET, normalizeNutrition } from '../domain/nutrition';
+import type {
+  ByokConfig,
+  DailyTarget,
+  Meal,
+  TargetSnapshot,
+} from '../domain/types';
+
+export const DEFAULT_DB_NAME = 'CalorieCalculatorDB';
+const DB_VERSION = 1;
+
+const STORE_MEALS = 'meals';
+const STORE_TARGET_SNAPSHOTS = 'targetSnapshots';
+const STORE_SETTINGS = 'settings';
+const INDEX_MEALS_BY_DATE = 'by-dateKey';
+
+const KEY_DAILY_TARGET = 'dailyTarget';
+const KEY_BYOK_CONFIG = 'byokConfig';
+
+interface SettingsRecord<T> {
+  key: string;
+  value: T;
+}
+
+export interface StorageRepository {
+  getDailyTarget(): Promise<DailyTarget>;
+  saveDailyTarget(target: DailyTarget): Promise<void>;
+  getTargetSnapshot(dateKey: string): Promise<TargetSnapshot | null>;
+  ensureTargetSnapshot(
+    dateKey: string,
+    fallbackTarget?: DailyTarget
+  ): Promise<TargetSnapshot>;
+  getMealsByDate(dateKey: string): Promise<Meal[]>;
+  saveMeal(meal: Meal): Promise<void>;
+  deleteMeal(id: string): Promise<void>;
+  getByokConfig(): Promise<ByokConfig | null>;
+  saveByokConfig(config: ByokConfig): Promise<void>;
+  close(): void;
+}
+
+function requestToPromise<T>(request: IDBRequest<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () =>
+      reject(request.error ?? new Error('IndexedDB request failed'));
+  });
+}
+
+function transactionDone(tx: IDBTransaction): Promise<void> {
+  return new Promise((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onerror = () =>
+      reject(tx.error ?? new Error('IndexedDB transaction failed'));
+    tx.onabort = () =>
+      reject(tx.error ?? new Error('IndexedDB transaction aborted'));
+  });
+}
+
+function openDatabase(dbName: string): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(dbName, DB_VERSION);
+
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      if (!db.objectStoreNames.contains(STORE_MEALS)) {
+        const mealStore = db.createObjectStore(STORE_MEALS, { keyPath: 'id' });
+        mealStore.createIndex(INDEX_MEALS_BY_DATE, 'dateKey', {
+          unique: false,
+        });
+      }
+      if (!db.objectStoreNames.contains(STORE_TARGET_SNAPSHOTS)) {
+        db.createObjectStore(STORE_TARGET_SNAPSHOTS, { keyPath: 'dateKey' });
+      }
+      if (!db.objectStoreNames.contains(STORE_SETTINGS)) {
+        db.createObjectStore(STORE_SETTINGS, { keyPath: 'key' });
+      }
+    };
+
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () =>
+      reject(request.error ?? new Error('Failed to open IndexedDB'));
+  });
+}
+
+export function createIndexedDbRepository(
+  dbName: string = DEFAULT_DB_NAME
+): StorageRepository {
+  let dbPromise: Promise<IDBDatabase> | null = null;
+
+  function getDb(): Promise<IDBDatabase> {
+    if (!dbPromise) {
+      dbPromise = openDatabase(dbName);
+    }
+    return dbPromise;
+  }
+
+  async function getDailyTarget(): Promise<DailyTarget> {
+    const db = await getDb();
+    const readTx = db.transaction(STORE_SETTINGS, 'readonly');
+    const existing = (await requestToPromise(
+      readTx.objectStore(STORE_SETTINGS).get(KEY_DAILY_TARGET)
+    )) as SettingsRecord<DailyTarget> | undefined;
+
+    if (existing?.value) {
+      return normalizeNutrition(existing.value);
+    }
+
+    const defaultTarget = normalizeNutrition(DEFAULT_DAILY_TARGET);
+    await saveDailyTarget(defaultTarget);
+    return defaultTarget;
+  }
+
+  async function saveDailyTarget(target: DailyTarget): Promise<void> {
+    const db = await getDb();
+    const tx = db.transaction(STORE_SETTINGS, 'readwrite');
+    tx.objectStore(STORE_SETTINGS).put({
+      key: KEY_DAILY_TARGET,
+      value: normalizeNutrition(target),
+    } satisfies SettingsRecord<DailyTarget>);
+    await transactionDone(tx);
+  }
+
+  async function getTargetSnapshot(
+    dateKey: string
+  ): Promise<TargetSnapshot | null> {
+    const db = await getDb();
+    const tx = db.transaction(STORE_TARGET_SNAPSHOTS, 'readonly');
+    const snapshot = (await requestToPromise(
+      tx.objectStore(STORE_TARGET_SNAPSHOTS).get(dateKey)
+    )) as TargetSnapshot | undefined;
+    return snapshot ?? null;
+  }
+
+  async function ensureTargetSnapshot(
+    dateKey: string,
+    fallbackTarget?: DailyTarget
+  ): Promise<TargetSnapshot> {
+    const existing = await getTargetSnapshot(dateKey);
+    if (existing) return existing;
+
+    const target = fallbackTarget
+      ? normalizeNutrition(fallbackTarget)
+      : await getDailyTarget();
+
+    const snapshot: TargetSnapshot = { dateKey, target };
+    const db = await getDb();
+    const tx = db.transaction(STORE_TARGET_SNAPSHOTS, 'readwrite');
+    tx.objectStore(STORE_TARGET_SNAPSHOTS).put(snapshot);
+    await transactionDone(tx);
+    return snapshot;
+  }
+
+  async function getMealsByDate(dateKey: string): Promise<Meal[]> {
+    const db = await getDb();
+    const tx = db.transaction(STORE_MEALS, 'readonly');
+    const index = tx.objectStore(STORE_MEALS).index(INDEX_MEALS_BY_DATE);
+    const meals = (await requestToPromise(index.getAll(dateKey))) as Meal[];
+    return meals.sort((a, b) => a.timestamp.localeCompare(b.timestamp));
+  }
+
+  async function saveMeal(meal: Meal): Promise<void> {
+    const existingSnapshot = await getTargetSnapshot(meal.dateKey);
+    const fallbackTarget = existingSnapshot ? null : await getDailyTarget();
+
+    const db = await getDb();
+    const tx = db.transaction(
+      [STORE_MEALS, STORE_TARGET_SNAPSHOTS],
+      'readwrite'
+    );
+    tx.objectStore(STORE_MEALS).put(meal);
+    if (!existingSnapshot && fallbackTarget) {
+      tx.objectStore(STORE_TARGET_SNAPSHOTS).put({
+        dateKey: meal.dateKey,
+        target: fallbackTarget,
+      } satisfies TargetSnapshot);
+    }
+    await transactionDone(tx);
+  }
+
+  async function deleteMeal(id: string): Promise<void> {
+    const db = await getDb();
+    const tx = db.transaction(STORE_MEALS, 'readwrite');
+    tx.objectStore(STORE_MEALS).delete(id);
+    await transactionDone(tx);
+  }
+
+  async function getByokConfig(): Promise<ByokConfig | null> {
+    const db = await getDb();
+    const tx = db.transaction(STORE_SETTINGS, 'readonly');
+    const record = (await requestToPromise(
+      tx.objectStore(STORE_SETTINGS).get(KEY_BYOK_CONFIG)
+    )) as SettingsRecord<ByokConfig> | undefined;
+    return record?.value ?? null;
+  }
+
+  async function saveByokConfig(config: ByokConfig): Promise<void> {
+    const db = await getDb();
+    const tx = db.transaction(STORE_SETTINGS, 'readwrite');
+    tx.objectStore(STORE_SETTINGS).put({
+      key: KEY_BYOK_CONFIG,
+      value: config,
+    } satisfies SettingsRecord<ByokConfig>);
+    await transactionDone(tx);
+  }
+
+  function close(): void {
+    if (!dbPromise) return;
+    const current = dbPromise;
+    dbPromise = null;
+    void current.then((db) => db.close()).catch(() => {});
+  }
+
+  return {
+    getDailyTarget,
+    saveDailyTarget,
+    getTargetSnapshot,
+    ensureTargetSnapshot,
+    getMealsByDate,
+    saveMeal,
+    deleteMeal,
+    getByokConfig,
+    saveByokConfig,
+    close,
+  };
+}
