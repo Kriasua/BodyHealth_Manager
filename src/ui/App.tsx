@@ -4,9 +4,11 @@ import {
   DEFAULT_DAILY_TARGET,
   getLocalDateKey,
   recommendMealType,
+  shiftDateKey,
   sumFoodItemsNutrition,
 } from '../domain/nutrition';
 import type { DailyTarget, Meal, RecognitionDraft } from '../domain/types';
+import { useOnlineStatus } from '../pwa/useOnlineStatus';
 import { createIndexedDbRepository } from '../storage/db';
 import { DailySummaryCard } from './DailySummaryCard';
 import { createBlankFoodItem, DraftEditorModal } from './DraftEditorModal';
@@ -20,12 +22,20 @@ export interface AppProps {
 
 export function App({ now = () => new Date(), dbName }: AppProps) {
   const repository = useMemo(() => createIndexedDbRepository(dbName), [dbName]);
-  const [dateKey] = useState<string>(() => getLocalDateKey(now()));
+  const isOnline = useOnlineStatus();
+  const [dateKey, setDateKey] = useState<string>(() => getLocalDateKey(now()));
   const [target, setTarget] = useState<DailyTarget>(DEFAULT_DAILY_TARGET);
   const [meals, setMeals] = useState<Meal[]>([]);
   const [activeDraft, setActiveDraft] = useState<RecognitionDraft | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [offlineAiNotice, setOfflineAiNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (isOnline) {
+      setOfflineAiNotice(null);
+    }
+  }, [isOnline]);
 
   useEffect(() => {
     let cancelled = false;
@@ -71,6 +81,7 @@ export function App({ now = () => new Date(), dbName }: AppProps) {
   );
 
   function handleOpenManualDraft() {
+    setOfflineAiNotice(null);
     const currentNow = now();
     setActiveDraft({
       mealType: recommendMealType(currentNow),
@@ -78,6 +89,16 @@ export function App({ now = () => new Date(), dbName }: AppProps) {
       timestamp: currentNow.toISOString(),
       items: [createBlankFoodItem()],
     });
+  }
+
+  function handleTriggerAiRecognition() {
+    if (!isOnline) {
+      setOfflineAiNotice(
+        '当前处于离线状态，无法使用 AI 识别，请联网后重试或使用「手动记录」。'
+      );
+      return;
+    }
+    setOfflineAiNotice(null);
   }
 
   async function handleConfirmDraft(draft: RecognitionDraft) {
@@ -109,20 +130,43 @@ export function App({ now = () => new Date(), dbName }: AppProps) {
   return (
     <div className="app-shell">
       <header className="app-header">
-        <div>
+        <div className="app-header-main">
           <h1 className="app-title">Calorie Calculator</h1>
-          <p className="app-date">{dateKey}</p>
+          <div className="date-switcher" aria-label="日期切换">
+            <button
+              type="button"
+              className="btn btn-ghost date-nav-btn"
+              aria-label="前一天"
+              onClick={() => setDateKey((prev) => shiftDateKey(prev, -1))}
+            >
+              ‹
+            </button>
+            <p className="app-date">{dateKey}</p>
+            <button
+              type="button"
+              className="btn btn-ghost date-nav-btn"
+              aria-label="后一天"
+              onClick={() => setDateKey((prev) => shiftDateKey(prev, 1))}
+            >
+              ›
+            </button>
+          </div>
         </div>
-        <button
-          type="button"
-          className="btn btn-primary"
-          onClick={handleOpenManualDraft}
-        >
-          手动记录
-        </button>
       </header>
 
       <main className="app-main">
+        {!isOnline && (
+          <div className="offline-banner" role="status">
+            当前处于离线状态，可继续浏览历史每日汇总与餐食记录，并支持离线手动记录。
+          </div>
+        )}
+
+        {offlineAiNotice && (
+          <div className="alert-warning" role="alert">
+            {offlineAiNotice}
+          </div>
+        )}
+
         {error && (
           <div className="alert-error" role="alert">
             {error}
@@ -138,6 +182,25 @@ export function App({ now = () => new Date(), dbName }: AppProps) {
           </>
         )}
       </main>
+
+      <nav className="app-bottom-bar" aria-label="快捷操作">
+        <div className="app-bottom-bar-inner">
+          <button
+            type="button"
+            className="btn btn-secondary action-bar-btn"
+            onClick={handleTriggerAiRecognition}
+          >
+            AI 识别
+          </button>
+          <button
+            type="button"
+            className="btn btn-primary action-bar-btn"
+            onClick={handleOpenManualDraft}
+          >
+            手动记录
+          </button>
+        </div>
+      </nav>
 
       {activeDraft && (
         <DraftEditorModal

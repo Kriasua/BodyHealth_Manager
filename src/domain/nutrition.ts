@@ -103,6 +103,12 @@ export function getLocalDateKey(date: Date = new Date()): string {
   return `${year}-${month}-${day}`;
 }
 
+export function shiftDateKey(dateKey: string, deltaDays: number): string {
+  const [year, month, day] = dateKey.split('-').map(Number);
+  const date = new Date(year!, (month ?? 1) - 1, (day ?? 1) + deltaDays);
+  return getLocalDateKey(date);
+}
+
 export function recommendMealType(date: Date = new Date()): MealType {
   const hour = date.getHours();
   if (hour >= 5 && hour < 11) return '早餐';
