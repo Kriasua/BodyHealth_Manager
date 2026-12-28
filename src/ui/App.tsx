@@ -408,6 +408,8 @@ export function App({
       {activeDraft && (
         <DraftEditorModal
           initialDraft={activeDraft}
+          byokConfig={byokConfig}
+          isOnline={isOnline}
           onCancel={() => setActiveDraft(null)}
           onConfirm={handleConfirmDraft}
         />

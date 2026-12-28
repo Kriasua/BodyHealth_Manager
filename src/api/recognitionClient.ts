@@ -41,6 +41,16 @@ const SYSTEM_PROMPT = [
   '3. 若用户提供了文字补充说明（例如“少油”、“米饭只吃了一半”），请结合该说明修正估算值。',
 ].join('\n');
 
+const RECALC_SYSTEM_PROMPT = [
+  '你是一名专业营养师，负责根据用户当前的识别草稿食物明细和自然语言纠偏说明，重新估算并返回修正后的食物明细及营养成分。',
+  '请严格仅返回一个 JSON 对象，不要包含多余解释；结构如下：',
+  '{"items":[{"name":"食物名称","portion":"估算份量（如 150g 或 1 碗）","nutrition":{"calories":0,"protein":0,"carbs":0,"fat":0}}]}',
+  '要求：',
+  '1. items 为非空数组，每条食物明细必须包含 name、portion 和 nutrition。',
+  '2. calories 为非负热量（kcal），protein（蛋白质）、carbs（碳水化合物）、fat（脂肪）为非负克数（g）。',
+  '3. 请基于当前草稿的食物明细按用户纠偏说明进行替换、增删或调整份量，并重新计算营养成分。',
+].join('\n');
+
 function generateFoodItemId(index: number): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return crypto.randomUUID();
@@ -303,6 +313,101 @@ export async function recognizeFoodWithAi(
     return {
       ok: false,
       message: 'AI 返回的营养成分数据无法解析，请重试或补充文字说明',
+    };
+  }
+
+  return { ok: true, items };
+}
+
+export async function recalculateDraft(
+  config: ByokConfig,
+  currentItems: readonly FoodItem[],
+  instruction: string,
+  signal?: AbortSignal
+): Promise<RecognitionOutcome> {
+  const validationError = validateByokConfigForRequest(config);
+  if (validationError) {
+    return { ok: false, message: validationError };
+  }
+
+  const trimmedInstruction = instruction.trim();
+  if (!trimmedInstruction) {
+    return {
+      ok: false,
+      message: '请输入纠偏说明，例如“把鸡腿换成去皮鸡胸肉”或“汤没喝”',
+    };
+  }
+
+  const normalized = normalizeByokConfig(config);
+  const contextItems = currentItems.map((item) => ({
+    name: item.name,
+    portion: item.portion,
+    nutrition: normalizeNutrition(item.nutrition),
+  }));
+
+  const userContent = [
+    '当前识别草稿的食物明细如下（JSON）：',
+    JSON.stringify({ items: contextItems }),
+    '',
+    `用户纠偏说明：${trimmedInstruction}`,
+    '请根据纠偏说明输出修正后的完整 items JSON。',
+  ].join('\n');
+
+  let response: Response;
+  try {
+    response = await callProxyChatCompletions(
+      {
+        baseUrl: normalized.baseUrl,
+        apiKey: normalized.apiKey,
+        payload: {
+          model: normalized.model,
+          messages: [
+            { role: 'system', content: RECALC_SYSTEM_PROMPT },
+            { role: 'user', content: userContent },
+          ],
+          temperature: 0.2,
+        },
+      },
+      signal
+    );
+  } catch (err) {
+    if (signal?.aborted || isAbortError(err)) {
+      return { ok: false, aborted: true, message: '已取消本次 AI 重算' };
+    }
+    return {
+      ok: false,
+      message: '网络异常：请求中断或无法连接到 /api 代理服务，请检查网络后重试',
+    };
+  }
+
+  if (!response.ok) {
+    const message = await formatRecognitionHttpError(response);
+    return { ok: false, message };
+  }
+
+  let data: ChatCompletionResponse;
+  try {
+    data = (await response.json()) as ChatCompletionResponse;
+  } catch {
+    return {
+      ok: false,
+      message: 'AI 重算返回结果格式无法解析，请重试',
+    };
+  }
+
+  const assistantText = extractAssistantText(data);
+  if (!assistantText) {
+    return {
+      ok: false,
+      message: 'AI 重算未返回有效内容，请重试',
+    };
+  }
+
+  const items = parseRecognitionOutput(assistantText);
+  if (!items) {
+    return {
+      ok: false,
+      message: 'AI 重算返回的营养成分数据无法解析，请重试或手动调整',
     };
   }
 
