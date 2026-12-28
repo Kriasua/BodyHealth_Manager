@@ -48,6 +48,7 @@ export interface StorageRepository {
     data: BackupDataSnapshot,
     strategy: BackupRestoreStrategy
   ): Promise<void>;
+  clearByokConfig(): Promise<void>;
   close(): void;
 }
 
@@ -338,6 +339,13 @@ export function createIndexedDbRepository(
     await transactionDone(tx);
   }
 
+  async function clearByokConfig(): Promise<void> {
+    const db = await getDb();
+    const tx = db.transaction(STORE_SETTINGS, 'readwrite');
+    tx.objectStore(STORE_SETTINGS).delete(KEY_BYOK_CONFIG);
+    await transactionDone(tx);
+  }
+
   function close(): void {
     if (!dbPromise) return;
     const current = dbPromise;
@@ -357,6 +365,7 @@ export function createIndexedDbRepository(
     saveByokConfig,
     exportBackupData,
     restoreBackupData,
+    clearByokConfig,
     close,
   };
 }

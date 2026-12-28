@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createIndexedDbRepository } from './storage/db';
@@ -346,6 +346,7 @@ describe('JSON backup export and validated restore (PWA + IndexedDB)', () => {
     await user.upload(fileInput, backupFile);
 
     // Backup summary shows meal count and date range
+    await within(backupSection).findByText('备份摘要');
     expect(backupSection).toHaveTextContent(/2\s*条/);
     expect(backupSection).toHaveTextContent(/2026-05-14/);
     expect(backupSection).toHaveTextContent(/2026-05-15/);
@@ -362,9 +363,11 @@ describe('JSON backup export and validated restore (PWA + IndexedDB)', () => {
 
     // Settings daily target immediately reflects restored dailyTarget
     const targetSection = screen.getByRole('region', { name: '每日目标设置' });
-    expect(
-      within(targetSection).getByLabelText('热量目标 (kcal)')
-    ).toHaveValue('1750');
+    await waitFor(() => {
+      expect(
+        within(targetSection).getByLabelText('热量目标 (kcal)')
+      ).toHaveValue('1750');
+    });
 
     // Daily view for 2026-05-15 reflects overwritten meals and snapshot
     await user.click(screen.getByRole('button', { name: '每日记录' }));
@@ -500,6 +503,7 @@ describe('JSON backup export and validated restore (PWA + IndexedDB)', () => {
     );
     await user.upload(fileInput, backupFile);
 
+    await within(backupSection).findByText('备份摘要');
     expect(backupSection).toHaveTextContent(/3\s*条/);
     expect(backupSection).toHaveTextContent(/2026-05-14\s*至\s*2026-05-15/);
 

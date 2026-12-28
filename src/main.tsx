@@ -1,5 +1,6 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { registerServiceWorker } from './pwa/registerSw';
 import { App } from './ui/App';
 
 const rootElement = document.getElementById('root');
@@ -12,3 +13,9 @@ createRoot(rootElement).render(
     <App />
   </StrictMode>
 );
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('load', () => {
+    void registerServiceWorker();
+  });
+}
