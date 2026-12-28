@@ -127,6 +127,7 @@ function isPrivateOrBlockedIpv4(ip: string): boolean {
     return false;
   }
   const [a, b] = octets;
+  if (a === undefined || b === undefined) return false;
 
   // 0.0.0.0/8 (unspecified / "this network")
   if (a === 0) return true;
@@ -171,9 +172,10 @@ function isPrivateOrBlockedIpv6(rawHost: string): boolean {
       return isPrivateOrBlockedIpv4(suffix);
     }
     const hexParts = suffix.split(':');
-    if (hexParts.length === 2) {
-      const hi = Number.parseInt(hexParts[0], 16);
-      const lo = Number.parseInt(hexParts[1], 16);
+    const [hiPart, loPart] = hexParts;
+    if (hexParts.length === 2 && hiPart !== undefined && loPart !== undefined) {
+      const hi = Number.parseInt(hiPart, 16);
+      const lo = Number.parseInt(loPart, 16);
       if (!Number.isNaN(hi) && !Number.isNaN(lo)) {
         const ipv4 = `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
         return isPrivateOrBlockedIpv4(ipv4);
