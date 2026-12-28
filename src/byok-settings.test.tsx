@@ -312,7 +312,7 @@ describe('BYOK settings, connection test, and unconfigured AI guard (PWA + Index
       within(byokSection).getByRole('button', { name: '保存配置' })
     );
 
-    await user.click(screen.getByRole('button', { name: '返回' }));
+    await user.click(screen.getByRole('button', { name: '每日记录' }));
     await screen.findByRole('region', { name: '每日汇总' });
 
     // Unconfigured guidance prompt should no longer appear when clicking AI 识别
