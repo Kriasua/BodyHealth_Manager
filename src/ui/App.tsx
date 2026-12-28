@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { isByokConfigured } from '../api/byokClient';
 import {
   computeDailySummary,
   DEFAULT_DAILY_TARGET,
@@ -7,10 +8,17 @@ import {
   shiftDateKey,
   sumFoodItemsNutrition,
 } from '../domain/nutrition';
-import type { DailyTarget, Meal, RecognitionDraft } from '../domain/types';
+import type {
+  ByokConfig,
+  DailyTarget,
+  Meal,
+  RecognitionDraft,
+} from '../domain/types';
 import { useOnlineStatus } from '../pwa/useOnlineStatus';
 import { createIndexedDbRepository } from '../storage/db';
+import { ByokSettingsSection } from './ByokSettingsSection';
 import { DailySummaryCard } from './DailySummaryCard';
+import { DailyTargetSettingsSection } from './DailyTargetSettingsSection';
 import { createBlankFoodItem, DraftEditorModal } from './DraftEditorModal';
 import { MealList } from './MealList';
 import './styles.css';
@@ -18,14 +26,30 @@ import './styles.css';
 export interface AppProps {
   now?: () => Date;
   dbName?: string;
+  initialDateKey?: string;
 }
 
-export function App({ now = () => new Date(), dbName }: AppProps) {
+type AppTab = 'daily' | 'settings';
+
+export function App({
+  now = () => new Date(),
+  dbName,
+  initialDateKey,
+}: AppProps) {
   const repository = useMemo(() => createIndexedDbRepository(dbName), [dbName]);
   const isOnline = useOnlineStatus();
-  const [dateKey, setDateKey] = useState<string>(() => getLocalDateKey(now()));
+  const todayDateKey = getLocalDateKey(now());
+  const [dateKey, setDateKey] = useState<string>(
+    () => initialDateKey ?? todayDateKey
+  );
+  const [activeTab, setActiveTab] = useState<AppTab>('daily');
+  const [dailyTarget, setDailyTarget] = useState<DailyTarget>(
+    DEFAULT_DAILY_TARGET
+  );
   const [target, setTarget] = useState<DailyTarget>(DEFAULT_DAILY_TARGET);
   const [meals, setMeals] = useState<Meal[]>([]);
+  const [byokConfig, setByokConfig] = useState<ByokConfig | null>(null);
+  const [showAiConfigPrompt, setShowAiConfigPrompt] = useState(false);
   const [activeDraft, setActiveDraft] = useState<RecognitionDraft | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -44,14 +68,20 @@ export function App({ now = () => new Date(), dbName }: AppProps) {
       try {
         setIsLoading(true);
         setError(null);
-        const dailyTarget = await repository.getDailyTarget();
-        const snapshot = await repository.getTargetSnapshot(dateKey);
-        const activeTarget = snapshot ? snapshot.target : dailyTarget;
-        const dayMeals = await repository.getMealsByDate(dateKey);
+        const [currentDailyTarget, snapshot, dayMeals, savedByok] =
+          await Promise.all([
+            repository.getDailyTarget(),
+            repository.getTargetSnapshot(dateKey),
+            repository.getMealsByDate(dateKey),
+            repository.getByokConfig(),
+          ]);
+        const activeTarget = snapshot ? snapshot.target : currentDailyTarget;
 
         if (!cancelled) {
+          setDailyTarget(currentDailyTarget);
           setTarget(activeTarget);
           setMeals(dayMeals);
+          setByokConfig(savedByok);
           setIsLoading(false);
         }
       } catch (err) {
@@ -82,6 +112,7 @@ export function App({ now = () => new Date(), dbName }: AppProps) {
 
   function handleOpenManualDraft() {
     setOfflineAiNotice(null);
+    setShowAiConfigPrompt(false);
     const currentNow = now();
     setActiveDraft({
       mealType: recommendMealType(currentNow),
@@ -93,12 +124,18 @@ export function App({ now = () => new Date(), dbName }: AppProps) {
 
   function handleTriggerAiRecognition() {
     if (!isOnline) {
+      setShowAiConfigPrompt(false);
       setOfflineAiNotice(
         '当前处于离线状态，无法使用 AI 识别，请联网后重试或使用「手动记录」。'
       );
       return;
     }
     setOfflineAiNotice(null);
+    if (!isByokConfigured(byokConfig)) {
+      setShowAiConfigPrompt(true);
+      return;
+    }
+    setShowAiConfigPrompt(false);
   }
 
   async function handleConfirmDraft(draft: RecognitionDraft) {
@@ -125,6 +162,28 @@ export function App({ now = () => new Date(), dbName }: AppProps) {
     }
     setMeals(updatedMeals);
     setActiveDraft(null);
+  }
+
+  async function handleSaveDailyTarget(nextTarget: DailyTarget) {
+    const currentTodayKey = getLocalDateKey(now());
+    await repository.saveDailyTarget(nextTarget, currentTodayKey);
+    const savedTarget = await repository.getDailyTarget();
+    const viewedSnapshot = await repository.getTargetSnapshot(dateKey);
+    setDailyTarget(savedTarget);
+    setTarget(viewedSnapshot ? viewedSnapshot.target : savedTarget);
+  }
+
+  async function handleSaveByokConfig(config: ByokConfig) {
+    await repository.saveByokConfig(config);
+    setByokConfig(config);
+    if (isByokConfigured(config)) {
+      setShowAiConfigPrompt(false);
+    }
+  }
+
+  async function handleClearByokConfig() {
+    await repository.clearByokConfig();
+    setByokConfig(null);
   }
 
   return (
@@ -154,6 +213,29 @@ export function App({ now = () => new Date(), dbName }: AppProps) {
         </div>
       </header>
 
+      <nav className="app-nav" aria-label="主导航">
+        <button
+          type="button"
+          className={`nav-tab ${activeTab === 'daily' ? 'nav-tab--active' : ''}`}
+          aria-current={activeTab === 'daily' ? 'page' : undefined}
+          onClick={() => setActiveTab('daily')}
+        >
+          每日记录
+        </button>
+        <button
+          type="button"
+          className={`nav-tab ${activeTab === 'settings' ? 'nav-tab--active' : ''}`}
+          aria-current={activeTab === 'settings' ? 'page' : undefined}
+          onClick={() => {
+            setShowAiConfigPrompt(false);
+            setOfflineAiNotice(null);
+            setActiveTab('settings');
+          }}
+        >
+          设置
+        </button>
+      </nav>
+
       <main className="app-main">
         {!isOnline && (
           <div className="offline-banner" role="status">
@@ -175,32 +257,74 @@ export function App({ now = () => new Date(), dbName }: AppProps) {
 
         {isLoading ? (
           <div className="loading-state">正在加载本地记录...</div>
-        ) : (
+        ) : activeTab === 'daily' ? (
           <>
+            {showAiConfigPrompt && (
+              <div className="alert-warning" role="alert">
+                <span>
+                  尚未配置 API Key，请先前往设置页填写模型服务配置后再使用 AI
+                  识别。
+                </span>
+                <div className="guidance-actions">
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-compact"
+                    onClick={() => {
+                      setShowAiConfigPrompt(false);
+                      setActiveTab('settings');
+                    }}
+                  >
+                    前往设置
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    onClick={() => setShowAiConfigPrompt(false)}
+                  >
+                    稍后再说
+                  </button>
+                </div>
+              </div>
+            )}
+
             <DailySummaryCard summary={summary} />
             <MealList meals={meals} />
           </>
+        ) : (
+          <div className="settings-view">
+            <DailyTargetSettingsSection
+              dailyTarget={dailyTarget}
+              onSave={handleSaveDailyTarget}
+            />
+            <ByokSettingsSection
+              config={byokConfig}
+              onSave={handleSaveByokConfig}
+              onClear={handleClearByokConfig}
+            />
+          </div>
         )}
       </main>
 
-      <nav className="app-bottom-bar" aria-label="快捷操作">
-        <div className="app-bottom-bar-inner">
-          <button
-            type="button"
-            className="btn btn-secondary action-bar-btn"
-            onClick={handleTriggerAiRecognition}
-          >
-            AI 识别
-          </button>
-          <button
-            type="button"
-            className="btn btn-primary action-bar-btn"
-            onClick={handleOpenManualDraft}
-          >
-            手动记录
-          </button>
-        </div>
-      </nav>
+      {activeTab === 'daily' && (
+        <nav className="app-bottom-bar" aria-label="快捷操作">
+          <div className="app-bottom-bar-inner">
+            <button
+              type="button"
+              className="btn btn-secondary action-bar-btn"
+              onClick={handleTriggerAiRecognition}
+            >
+              AI 识别
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary action-bar-btn"
+              onClick={handleOpenManualDraft}
+            >
+              手动记录
+            </button>
+          </div>
+        </nav>
+      )}
 
       {activeDraft && (
         <DraftEditorModal

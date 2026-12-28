@@ -24,7 +24,7 @@ interface SettingsRecord<T> {
 
 export interface StorageRepository {
   getDailyTarget(): Promise<DailyTarget>;
-  saveDailyTarget(target: DailyTarget): Promise<void>;
+  saveDailyTarget(target: DailyTarget, todayDateKey?: string): Promise<void>;
   getTargetSnapshot(dateKey: string): Promise<TargetSnapshot | null>;
   ensureTargetSnapshot(
     dateKey: string,
@@ -35,6 +35,7 @@ export interface StorageRepository {
   deleteMeal(id: string): Promise<void>;
   getByokConfig(): Promise<ByokConfig | null>;
   saveByokConfig(config: ByokConfig): Promise<void>;
+  clearByokConfig(): Promise<void>;
   close(): void;
 }
 
@@ -110,13 +111,26 @@ export function createIndexedDbRepository(
     return defaultTarget;
   }
 
-  async function saveDailyTarget(target: DailyTarget): Promise<void> {
+  async function saveDailyTarget(
+    target: DailyTarget,
+    todayDateKey?: string
+  ): Promise<void> {
+    const normalized = normalizeNutrition(target);
     const db = await getDb();
-    const tx = db.transaction(STORE_SETTINGS, 'readwrite');
+    const stores = todayDateKey
+      ? [STORE_SETTINGS, STORE_TARGET_SNAPSHOTS]
+      : [STORE_SETTINGS];
+    const tx = db.transaction(stores, 'readwrite');
     tx.objectStore(STORE_SETTINGS).put({
       key: KEY_DAILY_TARGET,
-      value: normalizeNutrition(target),
+      value: normalized,
     } satisfies SettingsRecord<DailyTarget>);
+    if (todayDateKey) {
+      tx.objectStore(STORE_TARGET_SNAPSHOTS).put({
+        dateKey: todayDateKey,
+        target: normalized,
+      } satisfies TargetSnapshot);
+    }
     await transactionDone(tx);
   }
 
@@ -203,6 +217,13 @@ export function createIndexedDbRepository(
     await transactionDone(tx);
   }
 
+  async function clearByokConfig(): Promise<void> {
+    const db = await getDb();
+    const tx = db.transaction(STORE_SETTINGS, 'readwrite');
+    tx.objectStore(STORE_SETTINGS).delete(KEY_BYOK_CONFIG);
+    await transactionDone(tx);
+  }
+
   function close(): void {
     if (!dbPromise) return;
     const current = dbPromise;
@@ -220,6 +241,7 @@ export function createIndexedDbRepository(
     deleteMeal,
     getByokConfig,
     saveByokConfig,
+    clearByokConfig,
     close,
   };
 }
