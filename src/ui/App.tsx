@@ -9,6 +9,7 @@ import {
 import type { DailyTarget, Meal, RecognitionDraft } from '../domain/types';
 import { createIndexedDbRepository } from '../storage/db';
 import { DailySummaryCard } from './DailySummaryCard';
+import { DailyTargetSettingsSection } from './DailyTargetSettingsSection';
 import { createBlankFoodItem, DraftEditorModal } from './DraftEditorModal';
 import { MealList } from './MealList';
 import './styles.css';
@@ -16,11 +17,23 @@ import './styles.css';
 export interface AppProps {
   now?: () => Date;
   dbName?: string;
+  initialDateKey?: string;
 }
 
-export function App({ now = () => new Date(), dbName }: AppProps) {
+type AppTab = 'daily' | 'settings';
+
+export function App({
+  now = () => new Date(),
+  dbName,
+  initialDateKey,
+}: AppProps) {
   const repository = useMemo(() => createIndexedDbRepository(dbName), [dbName]);
-  const [dateKey] = useState<string>(() => getLocalDateKey(now()));
+  const todayDateKey = getLocalDateKey(now());
+  const [dateKey] = useState<string>(() => initialDateKey ?? todayDateKey);
+  const [activeTab, setActiveTab] = useState<AppTab>('daily');
+  const [dailyTarget, setDailyTarget] = useState<DailyTarget>(
+    DEFAULT_DAILY_TARGET
+  );
   const [target, setTarget] = useState<DailyTarget>(DEFAULT_DAILY_TARGET);
   const [meals, setMeals] = useState<Meal[]>([]);
   const [activeDraft, setActiveDraft] = useState<RecognitionDraft | null>(null);
@@ -34,12 +47,13 @@ export function App({ now = () => new Date(), dbName }: AppProps) {
       try {
         setIsLoading(true);
         setError(null);
-        const dailyTarget = await repository.getDailyTarget();
+        const currentDailyTarget = await repository.getDailyTarget();
         const snapshot = await repository.getTargetSnapshot(dateKey);
-        const activeTarget = snapshot ? snapshot.target : dailyTarget;
+        const activeTarget = snapshot ? snapshot.target : currentDailyTarget;
         const dayMeals = await repository.getMealsByDate(dateKey);
 
         if (!cancelled) {
+          setDailyTarget(currentDailyTarget);
           setTarget(activeTarget);
           setMeals(dayMeals);
           setIsLoading(false);
@@ -106,6 +120,15 @@ export function App({ now = () => new Date(), dbName }: AppProps) {
     setActiveDraft(null);
   }
 
+  async function handleSaveDailyTarget(nextTarget: DailyTarget) {
+    const currentTodayKey = getLocalDateKey(now());
+    await repository.saveDailyTarget(nextTarget, currentTodayKey);
+    const savedTarget = await repository.getDailyTarget();
+    const viewedSnapshot = await repository.getTargetSnapshot(dateKey);
+    setDailyTarget(savedTarget);
+    setTarget(viewedSnapshot ? viewedSnapshot.target : savedTarget);
+  }
+
   return (
     <div className="app-shell">
       <header className="app-header">
@@ -113,14 +136,35 @@ export function App({ now = () => new Date(), dbName }: AppProps) {
           <h1 className="app-title">Calorie Calculator</h1>
           <p className="app-date">{dateKey}</p>
         </div>
+        {activeTab === 'daily' && (
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={handleOpenManualDraft}
+          >
+            手动记录
+          </button>
+        )}
+      </header>
+
+      <nav className="app-nav" aria-label="主导航">
         <button
           type="button"
-          className="btn btn-primary"
-          onClick={handleOpenManualDraft}
+          className={`nav-tab ${activeTab === 'daily' ? 'nav-tab--active' : ''}`}
+          aria-current={activeTab === 'daily' ? 'page' : undefined}
+          onClick={() => setActiveTab('daily')}
         >
-          手动记录
+          每日记录
         </button>
-      </header>
+        <button
+          type="button"
+          className={`nav-tab ${activeTab === 'settings' ? 'nav-tab--active' : ''}`}
+          aria-current={activeTab === 'settings' ? 'page' : undefined}
+          onClick={() => setActiveTab('settings')}
+        >
+          设置
+        </button>
+      </nav>
 
       <main className="app-main">
         {error && (
@@ -131,11 +175,18 @@ export function App({ now = () => new Date(), dbName }: AppProps) {
 
         {isLoading ? (
           <div className="loading-state">正在加载本地记录...</div>
-        ) : (
+        ) : activeTab === 'daily' ? (
           <>
             <DailySummaryCard summary={summary} />
             <MealList meals={meals} />
           </>
+        ) : (
+          <div className="settings-view">
+            <DailyTargetSettingsSection
+              dailyTarget={dailyTarget}
+              onSave={handleSaveDailyTarget}
+            />
+          </div>
         )}
       </main>
 
