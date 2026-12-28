@@ -1,17 +1,9 @@
-import { formatMacro, sumNutrition } from '../domain/nutrition';
+import { formatLocalTime, formatMacro, sumNutrition } from '../domain/nutrition';
 import { MEAL_TYPES, type Meal } from '../domain/types';
 
 interface MealListProps {
   meals: readonly Meal[];
   onSelectMeal?: (meal: Meal) => void;
-}
-
-function formatLocalTime(isoTimestamp: string): string {
-  const date = new Date(isoTimestamp);
-  if (Number.isNaN(date.getTime())) return '';
-  const hours = String(date.getHours()).padStart(2, '0');
-  const minutes = String(date.getMinutes()).padStart(2, '0');
-  return `${hours}:${minutes}`;
 }
 
 export function MealList({ meals, onSelectMeal }: MealListProps) {
@@ -52,24 +44,33 @@ export function MealList({ meals, onSelectMeal }: MealListProps) {
             <ul className="meal-list">
               {groupMeals.map((meal) => {
                 const content = (
-                  <>
-                    <div className="meal-row-top">
-                      <span className="meal-items-summary">
-                        {meal.items.map((item) => item.name).join('、')}
-                      </span>
-                      <span className="meal-kcal">
-                        {meal.totalNutrition.calories} kcal
-                      </span>
+                  <div className="meal-row-layout">
+                    {meal.thumbnailDataUrl && (
+                      <img
+                        src={meal.thumbnailDataUrl}
+                        alt="餐食缩略图"
+                        className="meal-thumbnail"
+                      />
+                    )}
+                    <div className="meal-row-body">
+                      <div className="meal-row-top">
+                        <span className="meal-items-summary">
+                          {meal.items.map((item) => item.name).join('、')}
+                        </span>
+                        <span className="meal-kcal">
+                          {meal.totalNutrition.calories} kcal
+                        </span>
+                      </div>
+                      <div className="meal-row-meta">
+                        <span>{formatLocalTime(meal.timestamp)}</span>
+                        <span>
+                          蛋白质 {formatMacro(meal.totalNutrition.protein)}g ·
+                          碳水化合物 {formatMacro(meal.totalNutrition.carbs)}g ·
+                          脂肪 {formatMacro(meal.totalNutrition.fat)}g
+                        </span>
+                      </div>
                     </div>
-                    <div className="meal-row-meta">
-                      <span>{formatLocalTime(meal.timestamp)}</span>
-                      <span>
-                        蛋白质 {formatMacro(meal.totalNutrition.protein)}g ·
-                        碳水化合物 {formatMacro(meal.totalNutrition.carbs)}g ·
-                        脂肪 {formatMacro(meal.totalNutrition.fat)}g
-                      </span>
-                    </div>
-                  </>
+                  </div>
                 );
 
                 return (

@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { isByokConfigured } from '../api/byokClient';
 import {
+  buildLocalTimestamp,
   computeDailySummary,
   DEFAULT_DAILY_TARGET,
+  formatLocalTime,
   getLocalDateKey,
   recommendMealType,
   sumFoodItemsNutrition,
@@ -17,7 +19,9 @@ import { createIndexedDbRepository } from '../storage/db';
 import { ByokSettingsSection } from './ByokSettingsSection';
 import { DailySummaryCard } from './DailySummaryCard';
 import { DailyTargetSettingsSection } from './DailyTargetSettingsSection';
+import { DateNavigator } from './DateNavigator';
 import { createBlankFoodItem, DraftEditorModal } from './DraftEditorModal';
+import { MealDetailModal } from './MealDetailModal';
 import { MealList } from './MealList';
 import './styles.css';
 
@@ -36,7 +40,9 @@ export function App({
 }: AppProps) {
   const repository = useMemo(() => createIndexedDbRepository(dbName), [dbName]);
   const todayDateKey = getLocalDateKey(now());
-  const [dateKey] = useState<string>(() => initialDateKey ?? todayDateKey);
+  const [dateKey, setDateKey] = useState<string>(
+    () => initialDateKey ?? todayDateKey
+  );
   const [activeTab, setActiveTab] = useState<AppTab>('daily');
   const [dailyTarget, setDailyTarget] = useState<DailyTarget>(
     DEFAULT_DAILY_TARGET
@@ -46,6 +52,7 @@ export function App({
   const [byokConfig, setByokConfig] = useState<ByokConfig | null>(null);
   const [showAiConfigPrompt, setShowAiConfigPrompt] = useState(false);
   const [activeDraft, setActiveDraft] = useState<RecognitionDraft | null>(null);
+  const [selectedMeal, setSelectedMeal] = useState<Meal | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -104,7 +111,10 @@ export function App({
     setActiveDraft({
       mealType: recommendMealType(currentNow),
       dateKey,
-      timestamp: currentNow.toISOString(),
+      timestamp: buildLocalTimestamp(
+        dateKey,
+        formatLocalTime(currentNow.toISOString())
+      ),
       items: [createBlankFoodItem()],
     });
   }
@@ -143,6 +153,24 @@ export function App({
     setActiveDraft(null);
   }
 
+  async function handleUpdateMeal(updatedMeal: Meal) {
+    await repository.saveMeal(updatedMeal);
+    const snapshot = await repository.getTargetSnapshot(dateKey);
+    const updatedMeals = await repository.getMealsByDate(dateKey);
+    if (snapshot) {
+      setTarget(snapshot.target);
+    }
+    setMeals(updatedMeals);
+    setSelectedMeal(null);
+  }
+
+  async function handleDeleteMeal(mealId: string) {
+    await repository.deleteMeal(mealId);
+    const updatedMeals = await repository.getMealsByDate(dateKey);
+    setMeals(updatedMeals);
+    setSelectedMeal(null);
+  }
+
   async function handleSaveDailyTarget(nextTarget: DailyTarget) {
     const currentTodayKey = getLocalDateKey(now());
     await repository.saveDailyTarget(nextTarget, currentTodayKey);
@@ -170,7 +198,6 @@ export function App({
       <header className="app-header">
         <div>
           <h1 className="app-title">Calorie Calculator</h1>
-          <p className="app-date">{dateKey}</p>
         </div>
         {activeTab === 'daily' && (
           <div className="header-actions">
@@ -214,6 +241,14 @@ export function App({
         </button>
       </nav>
 
+      {activeTab === 'daily' && (
+        <DateNavigator
+          dateKey={dateKey}
+          todayKey={todayDateKey}
+          onChangeDate={setDateKey}
+        />
+      )}
+
       <main className="app-main">
         {error && (
           <div className="alert-error" role="alert">
@@ -254,7 +289,7 @@ export function App({
             )}
 
             <DailySummaryCard summary={summary} />
-            <MealList meals={meals} />
+            <MealList meals={meals} onSelectMeal={setSelectedMeal} />
           </>
         ) : (
           <div className="settings-view">
@@ -276,6 +311,15 @@ export function App({
           initialDraft={activeDraft}
           onCancel={() => setActiveDraft(null)}
           onConfirm={handleConfirmDraft}
+        />
+      )}
+
+      {selectedMeal && (
+        <MealDetailModal
+          meal={selectedMeal}
+          onClose={() => setSelectedMeal(null)}
+          onSave={handleUpdateMeal}
+          onDelete={handleDeleteMeal}
         />
       )}
     </div>
