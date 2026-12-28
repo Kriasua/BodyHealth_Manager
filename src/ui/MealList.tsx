@@ -12,7 +12,7 @@ export function MealList({ meals, onSelectMeal }: MealListProps) {
       <section className="card empty-meals" aria-label="餐食记录">
         <h2 className="section-title">餐食记录</h2>
         <p className="empty-hint">
-          今天还没有餐食记录，点击右上角「手动记录」开始添加吧。
+          今天还没有餐食记录，点击下方「手动记录」开始添加吧。
         </p>
       </section>
     );

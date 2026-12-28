@@ -15,6 +15,7 @@ import type {
   Meal,
   RecognitionDraft,
 } from '../domain/types';
+import { useOnlineStatus } from '../pwa/useOnlineStatus';
 import { createIndexedDbRepository } from '../storage/db';
 import { ByokSettingsSection } from './ByokSettingsSection';
 import { DailySummaryCard } from './DailySummaryCard';
@@ -39,6 +40,7 @@ export function App({
   initialDateKey,
 }: AppProps) {
   const repository = useMemo(() => createIndexedDbRepository(dbName), [dbName]);
+  const isOnline = useOnlineStatus();
   const todayDateKey = getLocalDateKey(now());
   const [dateKey, setDateKey] = useState<string>(
     () => initialDateKey ?? todayDateKey
@@ -55,6 +57,13 @@ export function App({
   const [selectedMeal, setSelectedMeal] = useState<Meal | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [offlineAiNotice, setOfflineAiNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (isOnline) {
+      setOfflineAiNotice(null);
+    }
+  }, [isOnline]);
 
   useEffect(() => {
     let cancelled = false;
@@ -106,6 +115,7 @@ export function App({
   );
 
   function handleOpenManualDraft() {
+    setOfflineAiNotice(null);
     setShowAiConfigPrompt(false);
     const currentNow = now();
     setActiveDraft({
@@ -120,6 +130,14 @@ export function App({
   }
 
   function handleTriggerAiRecognition() {
+    if (!isOnline) {
+      setShowAiConfigPrompt(false);
+      setOfflineAiNotice(
+        '当前处于离线状态，无法使用 AI 识别，请联网后重试或使用「手动记录」。'
+      );
+      return;
+    }
+    setOfflineAiNotice(null);
     if (!isByokConfigured(byokConfig)) {
       setShowAiConfigPrompt(true);
       return;
@@ -196,27 +214,9 @@ export function App({
   return (
     <div className="app-shell">
       <header className="app-header">
-        <div>
+        <div className="app-header-main">
           <h1 className="app-title">Calorie Calculator</h1>
         </div>
-        {activeTab === 'daily' && (
-          <div className="header-actions">
-            <button
-              type="button"
-              className="btn btn-secondary"
-              onClick={handleTriggerAiRecognition}
-            >
-              AI 识别
-            </button>
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={handleOpenManualDraft}
-            >
-              手动记录
-            </button>
-          </div>
-        )}
       </header>
 
       <nav className="app-nav" aria-label="主导航">
@@ -234,6 +234,7 @@ export function App({
           aria-current={activeTab === 'settings' ? 'page' : undefined}
           onClick={() => {
             setShowAiConfigPrompt(false);
+            setOfflineAiNotice(null);
             setActiveTab('settings');
           }}
         >
@@ -250,6 +251,18 @@ export function App({
       )}
 
       <main className="app-main">
+        {!isOnline && (
+          <div className="offline-banner" role="status">
+            当前处于离线状态，可继续浏览历史每日汇总与餐食记录，并支持离线手动记录。
+          </div>
+        )}
+
+        {offlineAiNotice && (
+          <div className="alert-warning" role="alert">
+            {offlineAiNotice}
+          </div>
+        )}
+
         {error && (
           <div className="alert-error" role="alert">
             {error}
@@ -305,6 +318,27 @@ export function App({
           </div>
         )}
       </main>
+
+      {activeTab === 'daily' && (
+        <nav className="app-bottom-bar" aria-label="快捷操作">
+          <div className="app-bottom-bar-inner">
+            <button
+              type="button"
+              className="btn btn-secondary action-bar-btn"
+              onClick={handleTriggerAiRecognition}
+            >
+              AI 识别
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary action-bar-btn"
+              onClick={handleOpenManualDraft}
+            >
+              手动记录
+            </button>
+          </div>
+        </nav>
+      )}
 
       {activeDraft && (
         <DraftEditorModal
