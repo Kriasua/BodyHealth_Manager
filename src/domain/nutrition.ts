@@ -69,6 +69,28 @@ export function scaleNutrition(nutrition: Nutrition, factor: number): Nutrition 
   });
 }
 
+export function scaleFoodItem(item: FoodItem, factor: number): FoodItem {
+  return {
+    ...item,
+    nutrition: scaleNutrition(item.nutrition, factor),
+  };
+}
+
+export function scaleFoodItems(
+  items: readonly FoodItem[],
+  factor: number
+): FoodItem[] {
+  return items.map((item) => scaleFoodItem(item, factor));
+}
+
+export function parsePositiveMultiplier(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const parsed = Number(trimmed);
+  if (!Number.isFinite(parsed) || parsed <= 0) return null;
+  return parsed;
+}
+
 function computeRatio(consumed: number, target: number): number {
   if (target <= 0) return 0;
   return Math.round((consumed / target) * 1000) / 1000;
