@@ -45,6 +45,7 @@ function makeChatCompletionResponse(content: string): Response {
 
 describe('AI recognition to recognition draft and meal logging (PWA + IndexedDB)', () => {
   afterEach(() => {
+    vi.useRealTimers();
     vi.restoreAllMocks();
   });
 
@@ -445,5 +446,63 @@ describe('AI recognition to recognition draft and meal logging (PWA + IndexedDB)
     expect(
       within(breakfastGroup).queryByAltText('餐食缩略图')
     ).not.toBeInTheDocument();
+  });
+
+  it('aborts hanging /api recognition requests on timeout, surfaces a clear timeout error, and preserves user inputs for retry', async () => {
+    let capturedSignal: AbortSignal | undefined;
+    vi.spyOn(globalThis, 'fetch').mockImplementationOnce(
+      (_input, init) =>
+        new Promise<Response>((_resolve, reject) => {
+          capturedSignal = init?.signal ?? undefined;
+          init?.signal?.addEventListener('abort', () => {
+            const abortErr = new Error('The operation was aborted');
+            abortErr.name = 'AbortError';
+            reject(abortErr);
+          });
+        })
+    );
+
+    const user = userEvent.setup();
+    render(<App now={() => new Date(2026, 4, 15, 13, 0, 0)} />);
+    await screen.findByRole('region', { name: '每日汇总' });
+    await configureByok(user);
+
+    await user.click(screen.getByRole('button', { name: 'AI 识别' }));
+    const aiDialog = await screen.findByRole('dialog', { name: 'AI 识别' });
+
+    const albumInput = within(aiDialog).getByLabelText('从相册选图');
+    const fakePhoto = new File(
+      [new Uint8Array([0x89, 0x50, 0x4e, 0x47])],
+      'slow-meal.png',
+      { type: 'image/png' }
+    );
+    await user.upload(albumInput, fakePhoto);
+    await within(aiDialog).findByAltText('待识别餐食照片');
+
+    await user.type(
+      within(aiDialog).getByLabelText(/文字描述/),
+      '超时测试餐食'
+    );
+
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    await user.click(within(aiDialog).getByRole('button', { name: '开始识别' }));
+    await within(aiDialog).findByRole('status');
+
+    // Advance past the 60s default timeout
+    await vi.advanceTimersByTimeAsync(60_000);
+    vi.useRealTimers();
+
+    expect(capturedSignal?.aborted).toBe(true);
+    const timeoutAlert = await within(aiDialog).findByRole('alert');
+    expect(timeoutAlert).toHaveTextContent(/超时/);
+
+    // Photo and text note remain preserved so the user can retry immediately
+    expect(within(aiDialog).getByAltText('待识别餐食照片')).toBeInTheDocument();
+    expect(within(aiDialog).getByLabelText(/文字描述/)).toHaveValue(
+      '超时测试餐食'
+    );
+    expect(
+      within(aiDialog).getByRole('button', { name: '开始识别' })
+    ).toBeEnabled();
   });
 });

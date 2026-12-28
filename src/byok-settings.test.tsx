@@ -49,7 +49,9 @@ describe('BYOK settings, connection test, and unconfigured AI guard (PWA + Index
     await user.click(
       within(byokSection).getByRole('button', { name: '保存配置' })
     );
-    expect(within(byokSection).getByRole('status')).toHaveTextContent(/已保存/);
+    expect(await within(byokSection).findByRole('status')).toHaveTextContent(
+      /已保存/
+    );
 
     // Saving must never send credentials to any server
     expect(fetchSpy).not.toHaveBeenCalled();
@@ -86,9 +88,9 @@ describe('BYOK settings, connection test, and unconfigured AI guard (PWA + Index
     await user.click(
       within(reloadedSection).getByRole('button', { name: '保存配置' })
     );
-    expect(within(reloadedSection).getByRole('status')).toHaveTextContent(
-      /已保存/
-    );
+    expect(
+      await within(reloadedSection).findByRole('status')
+    ).toHaveTextContent(/已保存/);
 
     // Clear configuration and verify persistence after reload
     await user.click(

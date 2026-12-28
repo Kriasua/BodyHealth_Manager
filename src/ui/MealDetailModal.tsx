@@ -3,7 +3,6 @@ import {
   buildLocalTimestamp,
   formatLocalTime,
   formatMacro,
-  normalizeNutrition,
   sumFoodItemsNutrition,
 } from '../domain/nutrition';
 import {
@@ -13,19 +12,19 @@ import {
   type MealType,
   type Nutrition,
 } from '../domain/types';
-import { createBlankFoodItem } from './DraftEditorModal';
+import { FoodItemEditorCard } from './FoodItemEditorCard';
+import {
+  cleanSubmittedFoodItems,
+  createBlankFoodItem,
+  updateFoodItemField,
+  updateFoodItemNutrition,
+} from './foodItemForm';
 
 interface MealDetailModalProps {
   meal: Meal;
   onClose: () => void;
   onSave: (updatedMeal: Meal) => Promise<void> | void;
   onDelete: (mealId: string) => Promise<void> | void;
-}
-
-function parseNonNegativeNumber(raw: string): number {
-  const parsed = Number.parseFloat(raw);
-  if (!Number.isFinite(parsed) || parsed < 0) return 0;
-  return parsed;
 }
 
 export function MealDetailModal({
@@ -73,36 +72,21 @@ export function MealDetailModal({
     }
   }
 
-  function updateItemField(
+  function handleChangeItemField(
     id: string,
     field: 'name' | 'portion',
     value: string
   ) {
-    setItems((prev) =>
-      prev.map((item) => (item.id === id ? { ...item, [field]: value } : item))
-    );
+    setItems((prev) => updateFoodItemField(prev, id, field, value));
     setValidationError(null);
   }
 
-  function updateItemNutrition(
+  function handleChangeItemNutrition(
     id: string,
     field: keyof Nutrition,
     rawValue: string
   ) {
-    const numeric = parseNonNegativeNumber(rawValue);
-    setItems((prev) =>
-      prev.map((item) =>
-        item.id === id
-          ? {
-              ...item,
-              nutrition: {
-                ...item.nutrition,
-                [field]: numeric,
-              },
-            }
-          : item
-      )
-    );
+    setItems((prev) => updateFoodItemNutrition(prev, id, field, rawValue));
   }
 
   function handleAddItem() {
@@ -116,15 +100,7 @@ export function MealDetailModal({
   async function handleSubmitEdit(event: React.FormEvent) {
     event.preventDefault();
 
-    const cleanedItems = items
-      .map((item) => ({
-        ...item,
-        name: item.name.trim(),
-        portion: item.portion.trim() || '1 份',
-        nutrition: normalizeNutrition(item.nutrition),
-      }))
-      .filter((item) => item.name.length > 0);
-
+    const cleanedItems = cleanSubmittedFoodItems(items);
     if (cleanedItems.length === 0) {
       setValidationError('请至少填写一条包含食物名称的食物明细');
       return;
@@ -220,111 +196,14 @@ export function MealDetailModal({
 
             <div className="draft-items-list">
               {items.map((item, index) => (
-                <fieldset key={item.id} className="food-item-card">
-                  <legend className="food-item-legend">
-                    食物明细 {index + 1}
-                  </legend>
-                  <div className="food-item-header">
-                    <span className="food-item-index">
-                      食物明细 {index + 1}
-                    </span>
-                    <button
-                      type="button"
-                      className="btn btn-danger-text"
-                      onClick={() => handleDeleteItem(item.id)}
-                    >
-                      删除
-                    </button>
-                  </div>
-
-                  <div className="input-row">
-                    <label className="input-field">
-                      <span>食物名称</span>
-                      <input
-                        type="text"
-                        value={item.name}
-                        onChange={(e) =>
-                          updateItemField(item.id, 'name', e.target.value)
-                        }
-                        placeholder="例如：鸡胸肉"
-                      />
-                    </label>
-                    <label className="input-field input-field--compact">
-                      <span>估算份量</span>
-                      <input
-                        type="text"
-                        value={item.portion}
-                        onChange={(e) =>
-                          updateItemField(item.id, 'portion', e.target.value)
-                        }
-                        placeholder="例如：150g"
-                      />
-                    </label>
-                  </div>
-
-                  <div className="nutrition-inputs">
-                    <label className="input-field">
-                      <span>热量 (kcal)</span>
-                      <input
-                        type="number"
-                        min="0"
-                        step="1"
-                        inputMode="decimal"
-                        value={item.nutrition.calories}
-                        onChange={(e) =>
-                          updateItemNutrition(
-                            item.id,
-                            'calories',
-                            e.target.value
-                          )
-                        }
-                      />
-                    </label>
-                    <label className="input-field">
-                      <span>蛋白质 (g)</span>
-                      <input
-                        type="number"
-                        min="0"
-                        step="0.1"
-                        inputMode="decimal"
-                        value={item.nutrition.protein}
-                        onChange={(e) =>
-                          updateItemNutrition(
-                            item.id,
-                            'protein',
-                            e.target.value
-                          )
-                        }
-                      />
-                    </label>
-                    <label className="input-field">
-                      <span>碳水化合物 (g)</span>
-                      <input
-                        type="number"
-                        min="0"
-                        step="0.1"
-                        inputMode="decimal"
-                        value={item.nutrition.carbs}
-                        onChange={(e) =>
-                          updateItemNutrition(item.id, 'carbs', e.target.value)
-                        }
-                      />
-                    </label>
-                    <label className="input-field">
-                      <span>脂肪 (g)</span>
-                      <input
-                        type="number"
-                        min="0"
-                        step="0.1"
-                        inputMode="decimal"
-                        value={item.nutrition.fat}
-                        onChange={(e) =>
-                          updateItemNutrition(item.id, 'fat', e.target.value)
-                        }
-                      />
-                    </label>
-                  </div>
-                </fieldset>
+                <FoodItemEditorCard
+                  key={item.id}
+                  item={item}
+                  index={index}
+                  onChangeField={handleChangeItemField}
+                  onChangeNutrition={handleChangeItemNutrition}
+                  onDelete={handleDeleteItem}
+                />
               ))}
             </div>
 

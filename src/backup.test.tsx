@@ -540,4 +540,92 @@ describe('JSON backup export and validated restore (PWA + IndexedDB)', () => {
     expect(pastSummary).toHaveTextContent(/300\s*\/\s*2200\s*kcal/);
     expect(screen.getByText('全麦吐司')).toBeInTheDocument();
   });
+
+  it('restores dailyTarget from backup in merge mode on a fresh device where dailyTarget was never explicitly saved', async () => {
+    const user = userEvent.setup();
+    const today = new Date(2026, 4, 15, 12, 0, 0); // 2026-05-15
+    const dbName = `fresh-device-merge-${Date.now()}`;
+
+    // Mount App normally on a fresh device (do NOT explicitly save a daily target)
+    const { unmount } = render(<App now={() => today} dbName={dbName} />);
+    const initialSummary = await screen.findByRole('region', {
+      name: '每日汇总',
+    });
+    // Default daily target (2000 kcal) is displayed before import
+    expect(initialSummary).toHaveTextContent(/0\s*\/\s*2000\s*kcal/);
+
+    // Go to Settings and import a backup in merge mode with custom dailyTarget (1750 kcal)
+    await user.click(screen.getByRole('button', { name: '设置' }));
+    const backupSection = await screen.findByRole('region', {
+      name: '数据备份与恢复',
+    });
+    const fileInput = within(backupSection).getByLabelText('导入 JSON 备份');
+
+    const backupPayload = {
+      schemaVersion: 1,
+      exportedAt: '2026-05-15T10:00:00.000Z',
+      dailyTarget: { calories: 1750, protein: 135, carbs: 180, fat: 55 },
+      targetSnapshots: [
+        {
+          dateKey: '2026-05-14',
+          target: { calories: 1900, protein: 120, carbs: 210, fat: 60 },
+        },
+      ],
+      meals: [
+        {
+          id: 'meal-fresh-merge-1',
+          dateKey: '2026-05-14',
+          timestamp: '2026-05-14T04:00:00.000Z',
+          mealType: '午餐',
+          items: [
+            {
+              id: 'item-fresh-1',
+              name: '照烧鸡腿饭',
+              portion: '1 份',
+              nutrition: { calories: 640, protein: 35, carbs: 78, fat: 20 },
+            },
+          ],
+          totalNutrition: { calories: 640, protein: 35, carbs: 78, fat: 20 },
+        },
+      ],
+    };
+
+    const backupFile = new File(
+      [JSON.stringify(backupPayload)],
+      'fresh-merge-backup.json',
+      { type: 'application/json' }
+    );
+    await user.upload(fileInput, backupFile);
+
+    await within(backupSection).findByText('备份摘要');
+    await user.click(within(backupSection).getByLabelText(/按 ID 合并/));
+    await user.click(
+      within(backupSection).getByRole('button', { name: '确认导入' })
+    );
+    expect(
+      await within(backupSection).findByRole('status')
+    ).toHaveTextContent(/合并/);
+
+    // Daily target in Settings reflects the restored 1750 kcal target
+    const targetSection = screen.getByRole('region', { name: '每日目标设置' });
+    await waitFor(() => {
+      expect(
+        within(targetSection).getByLabelText('热量目标 (kcal)')
+      ).toHaveValue('1750');
+    });
+
+    // Today's Daily Summary uses the restored dailyTarget (1750 kcal) and persists across reload
+    await user.click(screen.getByRole('button', { name: '每日记录' }));
+    const updatedSummary = await screen.findByRole('region', {
+      name: '每日汇总',
+    });
+    expect(updatedSummary).toHaveTextContent(/0\s*\/\s*1750\s*kcal/);
+
+    unmount();
+    render(<App now={() => today} dbName={dbName} />);
+    const reloadedSummary = await screen.findByRole('region', {
+      name: '每日汇总',
+    });
+    expect(reloadedSummary).toHaveTextContent(/0\s*\/\s*1750\s*kcal/);
+  });
 });

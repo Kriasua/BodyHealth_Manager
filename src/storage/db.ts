@@ -119,9 +119,7 @@ export function createIndexedDbRepository(
       return normalizeNutrition(existing.value);
     }
 
-    const defaultTarget = normalizeNutrition(DEFAULT_DAILY_TARGET);
-    await saveDailyTarget(defaultTarget);
-    return defaultTarget;
+    return normalizeNutrition(DEFAULT_DAILY_TARGET);
   }
 
   async function saveDailyTarget(
