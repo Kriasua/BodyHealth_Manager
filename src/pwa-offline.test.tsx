@@ -5,7 +5,6 @@ import indexHtml from '../index.html?raw';
 import manifestRaw from '../public/manifest.webmanifest?raw';
 import swSource from '../public/sw.js?raw';
 import { registerServiceWorker } from './pwa/registerSw';
-import { isCacheableResponse, resolveRequestStrategy } from './pwa/swPolicy';
 import { createIndexedDbRepository } from './storage/db';
 import { App } from './ui/App';
 
@@ -200,85 +199,255 @@ describe('iOS PWA shell and offline support', () => {
     expect(iconPaths).toContain('../public/icons/apple-touch-icon.png');
   });
 
-  it('enforces Service Worker static asset caching while strictly excluding /api requests from cache', async () => {
+  it('executes public/sw.js to precache Vite /assets/* bundles from /index.html while strictly excluding /api requests from cache', async () => {
     const origin = 'https://calorie.example.com';
 
-    // /api requests are ALWAYS network-only (never cached)
-    expect(
-      resolveRequestStrategy(
-        { url: `${origin}/api`, method: 'POST' },
-        origin
-      )
-    ).toBe('network-only');
-    expect(
-      resolveRequestStrategy(
-        { url: `${origin}/api`, method: 'GET' },
-        origin
-      )
-    ).toBe('network-only');
-    expect(
-      resolveRequestStrategy(
-        { url: `${origin}/api/v1/chat/completions`, method: 'GET' },
-        origin
-      )
-    ).toBe('network-only');
+    function makeSwResponse(
+      body: string,
+      options: {
+        status?: number;
+        type?: ResponseType;
+        contentType?: string;
+      } = {}
+    ): Response {
+      const res = new Response(body, {
+        status: options.status ?? 200,
+        headers: options.contentType
+          ? { 'Content-Type': options.contentType }
+          : undefined,
+      });
+      Object.defineProperty(res, 'type', {
+        configurable: true,
+        value: options.type ?? 'basic',
+      });
+      return res;
+    }
 
-    // Cross-origin and non-GET requests are network-only
-    expect(
-      resolveRequestStrategy(
-        { url: 'https://api.deepseek.com/chat/completions', method: 'GET' },
-        origin
-      )
-    ).toBe('network-only');
-    expect(
-      resolveRequestStrategy(
-        { url: `${origin}/assets/app.js`, method: 'PUT' },
-        origin
-      )
-    ).toBe('network-only');
+    const builtIndexHtml = `<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="stylesheet" crossorigin href="/assets/index-def456.css" />
+    <link rel="modulepreload" href="/assets/vendor-999.js" />
+    <link rel="stylesheet" href="https://cdn.example.net/external.css" />
+    <script type="module" crossorigin src="/assets/index-abc123.js"></script>
+    <script src="/api/not-a-static-asset.js"></script>
+  </head>
+  <body><div id="root"></div></body>
+</html>`;
 
-    // App shell navigation uses network-first (offline fallback to cached shell)
-    expect(
-      resolveRequestStrategy(
-        { url: `${origin}/`, method: 'GET', mode: 'navigate' },
-        origin
-      )
-    ).toBe('network-first');
+    const cacheStorage = new Map<string, Map<string, Response>>();
+    const normalizeKey = (req: RequestInfo | URL): string => {
+      const raw =
+        typeof req === 'string'
+          ? req
+          : req instanceof URL
+            ? req.href
+            : req.url;
+      return new URL(raw, origin).href;
+    };
 
-    // Same-origin static assets use cache-first
-    expect(
-      resolveRequestStrategy(
-        { url: `${origin}/assets/index-abc123.js`, method: 'GET' },
-        origin
-      )
-    ).toBe('cache-first');
-    expect(
-      resolveRequestStrategy(
-        { url: `${origin}/manifest.webmanifest`, method: 'GET' },
-        origin
-      )
-    ).toBe('cache-first');
-    expect(
-      resolveRequestStrategy(
-        { url: `${origin}/icons/icon-192.png`, method: 'GET' },
-        origin
-      )
-    ).toBe('cache-first');
+    const swFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const href = normalizeKey(input);
+      const pathname = new URL(href).pathname;
+      if (pathname === '/' || pathname === '/index.html') {
+        return makeSwResponse(builtIndexHtml, { contentType: 'text/html' });
+      }
+      if (pathname === '/assets/index-abc123.js') {
+        return makeSwResponse('console.log("app bundle");', {
+          contentType: 'application/javascript',
+        });
+      }
+      if (pathname === '/assets/index-def456.css') {
+        return makeSwResponse('body { color: #111; }', {
+          contentType: 'text/css',
+        });
+      }
+      if (pathname === '/assets/vendor-999.js') {
+        return makeSwResponse('export const vendor = 1;', {
+          contentType: 'application/javascript',
+        });
+      }
+      if (pathname === '/assets/server-error.js') {
+        return makeSwResponse('error', { status: 500 });
+      }
+      if (pathname === '/assets/opaque.js') {
+        return makeSwResponse('opaque', { status: 200, type: 'opaque' });
+      }
+      return makeSwResponse(`asset:${pathname}`);
+    });
 
-    // Response cacheability guard
-    expect(isCacheableResponse({ ok: true, status: 200, type: 'basic' })).toBe(
-      true
+    const swCaches = {
+      async open(name: string) {
+        let store = cacheStorage.get(name);
+        if (!store) {
+          store = new Map<string, Response>();
+          cacheStorage.set(name, store);
+        }
+        return {
+          async addAll(urls: string[]) {
+            for (const u of urls) {
+              const res = await swFetch(u);
+              if (!res.ok) {
+                throw new Error(`Failed to cache ${u}: ${res.status}`);
+              }
+              store!.set(normalizeKey(u), res.clone());
+            }
+          },
+          async put(req: RequestInfo | URL, res: Response) {
+            store!.set(normalizeKey(req), res.clone());
+          },
+          async match(req: RequestInfo | URL) {
+            const found = store!.get(normalizeKey(req));
+            return found ? found.clone() : undefined;
+          },
+        };
+      },
+      async keys() {
+        return Array.from(cacheStorage.keys());
+      },
+      async delete(name: string) {
+        return cacheStorage.delete(name);
+      },
+    };
+
+    const listeners = new Map<string, Array<(event: unknown) => void>>();
+    const swSelf = {
+      location: new URL(`${origin}/sw.js`),
+      skipWaiting: vi.fn().mockResolvedValue(undefined),
+      clients: { claim: vi.fn().mockResolvedValue(undefined) },
+      addEventListener(type: string, handler: (event: unknown) => void) {
+        const list = listeners.get(type) ?? [];
+        list.push(handler);
+        listeners.set(type, list);
+      },
+    };
+
+    // Execute the real public/sw.js inside the minimal SW harness
+    const evaluateSw = new Function(
+      'self',
+      'caches',
+      'fetch',
+      'Response',
+      'URL',
+      swSource
     );
-    expect(isCacheableResponse({ ok: false, status: 500, type: 'basic' })).toBe(
-      false
-    );
+    evaluateSw(swSelf, swCaches, swFetch, Response, URL);
+
+    // 1. Trigger install -> precaches app shell AND /assets/* bundles from /index.html
+    const installPromises: Array<Promise<unknown>> = [];
+    for (const handler of listeners.get('install') ?? []) {
+      handler({
+        waitUntil: (p: Promise<unknown>) => installPromises.push(p),
+      });
+    }
+    await Promise.all(installPromises);
+    expect(swSelf.skipWaiting).toHaveBeenCalledTimes(1);
+
+    const cacheName = Array.from(cacheStorage.keys())[0]!;
+    const cachedKeys = Array.from(cacheStorage.get(cacheName)!.keys());
+    expect(cachedKeys).toContain(`${origin}/index.html`);
+    expect(cachedKeys).toContain(`${origin}/assets/index-abc123.js`);
+    expect(cachedKeys).toContain(`${origin}/assets/index-def456.css`);
+    expect(cachedKeys).toContain(`${origin}/assets/vendor-999.js`);
+    // Cross-origin and /api URLs must never be precached
+    expect(cachedKeys).not.toContain('https://cdn.example.net/external.css');
+    expect(cachedKeys).not.toContain(`${origin}/api/not-a-static-asset.js`);
+
+    // 2. Trigger activate -> deletes stale shell caches and claims clients
+    cacheStorage.set('calorie-calculator-shell-v0', new Map());
+    const activatePromises: Array<Promise<unknown>> = [];
+    for (const handler of listeners.get('activate') ?? []) {
+      handler({
+        waitUntil: (p: Promise<unknown>) => activatePromises.push(p),
+      });
+    }
+    await Promise.all(activatePromises);
+    expect(cacheStorage.has('calorie-calculator-shell-v0')).toBe(false);
+    expect(swSelf.clients.claim).toHaveBeenCalledTimes(1);
+
+    // Helper to dispatch a fetch event to public/sw.js
+    function dispatchFetch(request: {
+      url: string;
+      method?: string;
+      mode?: string;
+    }): Promise<Response> | null {
+      let responded: Promise<Response> | null = null;
+      const event = {
+        request: {
+          url: request.url,
+          method: request.method ?? 'GET',
+          mode: request.mode ?? 'cors',
+        },
+        respondWith: (p: Promise<Response>) => {
+          responded = p;
+        },
+      };
+      for (const handler of listeners.get('fetch') ?? []) {
+        handler(event);
+      }
+      return responded;
+    }
+
+    // 3. /api, cross-origin, and non-GET requests are strictly network-only (not intercepted)
+    expect(dispatchFetch({ url: `${origin}/api`, method: 'POST' })).toBeNull();
+    expect(dispatchFetch({ url: `${origin}/api`, method: 'GET' })).toBeNull();
     expect(
-      isCacheableResponse({ ok: true, status: 200, type: 'opaque' })
+      dispatchFetch({
+        url: `${origin}/api/v1/chat/completions`,
+        method: 'GET',
+      })
+    ).toBeNull();
+    expect(
+      dispatchFetch({
+        url: 'https://api.deepseek.com/chat/completions',
+        method: 'GET',
+      })
+    ).toBeNull();
+    expect(
+      dispatchFetch({ url: `${origin}/assets/index-abc123.js`, method: 'PUT' })
+    ).toBeNull();
+
+    // 4. Offline launch right after first visit serves /index.html AND /assets/* from cache
+    swFetch.mockRejectedValue(new TypeError('Offline'));
+    const navResponse = await dispatchFetch({
+      url: `${origin}/`,
+      method: 'GET',
+      mode: 'navigate',
+    })!;
+    expect(navResponse.status).toBe(200);
+    expect(await navResponse.text()).toContain('/assets/index-abc123.js');
+
+    const bundleResponse = await dispatchFetch({
+      url: `${origin}/assets/index-abc123.js`,
+      method: 'GET',
+    })!;
+    expect(bundleResponse.status).toBe(200);
+    expect(await bundleResponse.text()).toContain('app bundle');
+
+    // 5. Non-200 or opaque responses are never stored in cache
+    swFetch.mockImplementation(async (input: RequestInfo | URL) => {
+      const pathname = new URL(normalizeKey(input)).pathname;
+      if (pathname === '/assets/server-error.js') {
+        return makeSwResponse('error', { status: 500 });
+      }
+      return makeSwResponse('opaque', { status: 200, type: 'opaque' });
+    });
+
+    await dispatchFetch({
+      url: `${origin}/assets/server-error.js`,
+      method: 'GET',
+    });
+    await dispatchFetch({
+      url: `${origin}/assets/opaque.js`,
+      method: 'GET',
+    });
+    expect(
+      cacheStorage.get(cacheName)!.has(`${origin}/assets/server-error.js`)
     ).toBe(false);
-
-    // public/sw.js exists and excludes /api
-    expect(swSource).toContain("'/api'");
-    expect(swSource).toContain("'/api/'");
+    expect(
+      cacheStorage.get(cacheName)!.has(`${origin}/assets/opaque.js`)
+    ).toBe(false);
 
     // Service Worker registration helper registers /sw.js cleanly
     const fakeRegistration = { scope: '/' } as ServiceWorkerRegistration;

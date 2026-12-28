@@ -17,7 +17,7 @@ export interface ConnectionTestResult {
   message: string;
 }
 
-interface ProxyErrorEnvelope {
+export interface ProxyErrorEnvelope {
   error?: {
     code?: string;
     status?: number;
@@ -79,7 +79,7 @@ export async function callProxyChatCompletions(
   });
 }
 
-async function parseErrorEnvelope(
+export async function parseProxyErrorEnvelope(
   response: Response
 ): Promise<{ code?: string; message?: string }> {
   try {
@@ -166,7 +166,7 @@ export async function testByokConnection(
   }
 
   if (!response.ok) {
-    const { code, message } = await parseErrorEnvelope(response);
+    const { code, message } = await parseProxyErrorEnvelope(response);
     return {
       ok: false,
       message: formatProxyErrorMessage(response.status, code, message),

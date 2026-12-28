@@ -3,8 +3,12 @@ import type { ByokConfig, FoodItem } from '../domain/types';
 import {
   callProxyChatCompletions,
   normalizeByokConfig,
+  parseProxyErrorEnvelope,
   validateByokConfigForRequest,
 } from './byokClient';
+
+export const DEFAULT_AI_TIMEOUT_MS = 60_000;
+const AI_TIMEOUT_ERROR_MESSAGE = '请求超时，请检查网络或模型服务状态后重试。';
 
 export interface RecognitionRequestInput {
   imageDataUrl?: string;
@@ -14,14 +18,6 @@ export interface RecognitionRequestInput {
 export type RecognitionOutcome =
   | { ok: true; items: FoodItem[] }
   | { ok: false; aborted?: boolean; message: string };
-
-interface ProxyErrorEnvelope {
-  error?: {
-    code?: string;
-    status?: number;
-    message?: string;
-  };
-}
 
 interface ChatCompletionResponse {
   choices?: Array<{
@@ -208,20 +204,7 @@ function isAbortError(err: unknown): boolean {
 }
 
 async function formatRecognitionHttpError(response: Response): Promise<string> {
-  let code: string | undefined;
-  let detail: string | undefined;
-
-  try {
-    const data = (await response.json()) as ProxyErrorEnvelope;
-    if (data?.error && typeof data.error === 'object') {
-      code = typeof data.error.code === 'string' ? data.error.code : undefined;
-      detail =
-        typeof data.error.message === 'string' ? data.error.message : undefined;
-    }
-  } catch {
-    // Ignore non-JSON error body
-  }
-
+  const { code, message: detail } = await parseProxyErrorEnvelope(response);
   const suffix = detail ? `（${detail}）` : '';
 
   if (response.status === 401 || response.status === 403) {
@@ -240,10 +223,122 @@ async function formatRecognitionHttpError(response: Response): Promise<string> {
   return `AI 识别失败（HTTP ${response.status}）${suffix}`;
 }
 
+interface AiItemsRequestOptions {
+  config: ByokConfig;
+  systemPrompt: string;
+  userContent: unknown;
+  signal?: AbortSignal;
+  timeoutMs?: number;
+  messages: {
+    cancelled: string;
+    invalidJson: string;
+    emptyContent: string;
+    unparseableNutrition: string;
+  };
+}
+
+async function requestAiItems({
+  config,
+  systemPrompt,
+  userContent,
+  signal,
+  timeoutMs = DEFAULT_AI_TIMEOUT_MS,
+  messages,
+}: AiItemsRequestOptions): Promise<RecognitionOutcome> {
+  const validationError = validateByokConfigForRequest(config);
+  if (validationError) {
+    return { ok: false, message: validationError };
+  }
+
+  const normalized = normalizeByokConfig(config);
+  const controller = new AbortController();
+  let timedOut = false;
+
+  const handleExternalAbort = () => {
+    controller.abort();
+  };
+
+  if (signal) {
+    if (signal.aborted) {
+      controller.abort();
+    } else {
+      signal.addEventListener('abort', handleExternalAbort, { once: true });
+    }
+  }
+
+  const timeoutId =
+    timeoutMs > 0
+      ? setTimeout(() => {
+          timedOut = true;
+          controller.abort();
+        }, timeoutMs)
+      : null;
+
+  let response: Response;
+  try {
+    response = await callProxyChatCompletions(
+      {
+        baseUrl: normalized.baseUrl,
+        apiKey: normalized.apiKey,
+        payload: {
+          model: normalized.model,
+          messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: userContent },
+          ],
+          temperature: 0.2,
+        },
+      },
+      controller.signal
+    );
+  } catch (err) {
+    if (timedOut) {
+      return { ok: false, message: AI_TIMEOUT_ERROR_MESSAGE };
+    }
+    if (signal?.aborted || isAbortError(err)) {
+      return { ok: false, aborted: true, message: messages.cancelled };
+    }
+    return {
+      ok: false,
+      message: '网络异常：请求中断或无法连接到 /api 代理服务，请检查网络后重试',
+    };
+  } finally {
+    if (timeoutId !== null) {
+      clearTimeout(timeoutId);
+    }
+    signal?.removeEventListener('abort', handleExternalAbort);
+  }
+
+  if (!response.ok) {
+    const message = await formatRecognitionHttpError(response);
+    return { ok: false, message };
+  }
+
+  let data: ChatCompletionResponse;
+  try {
+    data = (await response.json()) as ChatCompletionResponse;
+  } catch {
+    return { ok: false, message: messages.invalidJson };
+  }
+
+  const assistantText = extractAssistantText(data);
+  if (!assistantText) {
+    return { ok: false, message: messages.emptyContent };
+  }
+
+  const items = parseRecognitionOutput(assistantText);
+  if (!items) {
+    return { ok: false, message: messages.unparseableNutrition };
+  }
+
+  return { ok: true, items };
+}
+
 export async function recognizeFoodWithAi(
   config: ByokConfig,
   input: RecognitionRequestInput,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  timeoutMs: number = DEFAULT_AI_TIMEOUT_MS
 ): Promise<RecognitionOutcome> {
   const validationError = validateByokConfigForRequest(config);
   if (validationError) {
@@ -256,74 +351,27 @@ export async function recognizeFoodWithAi(
     return { ok: false, message: '请先拍照、从相册选图或输入文字描述' };
   }
 
-  const normalized = normalizeByokConfig(config);
-
-  let response: Response;
-  try {
-    response = await callProxyChatCompletions(
-      {
-        baseUrl: normalized.baseUrl,
-        apiKey: normalized.apiKey,
-        payload: {
-          model: normalized.model,
-          messages: [
-            { role: 'system', content: SYSTEM_PROMPT },
-            { role: 'user', content: buildUserMessageContent(input) },
-          ],
-          temperature: 0.2,
-        },
-      },
-      signal
-    );
-  } catch (err) {
-    if (signal?.aborted || isAbortError(err)) {
-      return { ok: false, aborted: true, message: '已取消本次识别' };
-    }
-    return {
-      ok: false,
-      message: '网络异常：请求中断或无法连接到 /api 代理服务，请检查网络后重试',
-    };
-  }
-
-  if (!response.ok) {
-    const message = await formatRecognitionHttpError(response);
-    return { ok: false, message };
-  }
-
-  let data: ChatCompletionResponse;
-  try {
-    data = (await response.json()) as ChatCompletionResponse;
-  } catch {
-    return {
-      ok: false,
-      message: 'AI 返回结果格式无法解析，请重试',
-    };
-  }
-
-  const assistantText = extractAssistantText(data);
-  if (!assistantText) {
-    return {
-      ok: false,
-      message: 'AI 未返回有效识别内容，请重试',
-    };
-  }
-
-  const items = parseRecognitionOutput(assistantText);
-  if (!items) {
-    return {
-      ok: false,
-      message: 'AI 返回的营养成分数据无法解析，请重试或补充文字说明',
-    };
-  }
-
-  return { ok: true, items };
+  return requestAiItems({
+    config,
+    systemPrompt: SYSTEM_PROMPT,
+    userContent: buildUserMessageContent(input),
+    signal,
+    timeoutMs,
+    messages: {
+      cancelled: '已取消本次识别',
+      invalidJson: 'AI 返回结果格式无法解析，请重试',
+      emptyContent: 'AI 未返回有效识别内容，请重试',
+      unparseableNutrition: 'AI 返回的营养成分数据无法解析，请重试或补充文字说明',
+    },
+  });
 }
 
 export async function recalculateDraft(
   config: ByokConfig,
   currentItems: readonly FoodItem[],
   instruction: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  timeoutMs: number = DEFAULT_AI_TIMEOUT_MS
 ): Promise<RecognitionOutcome> {
   const validationError = validateByokConfigForRequest(config);
   if (validationError) {
@@ -338,7 +386,6 @@ export async function recalculateDraft(
     };
   }
 
-  const normalized = normalizeByokConfig(config);
   const contextItems = currentItems.map((item) => ({
     name: item.name,
     portion: item.portion,
@@ -353,63 +400,17 @@ export async function recalculateDraft(
     '请根据纠偏说明输出修正后的完整 items JSON。',
   ].join('\n');
 
-  let response: Response;
-  try {
-    response = await callProxyChatCompletions(
-      {
-        baseUrl: normalized.baseUrl,
-        apiKey: normalized.apiKey,
-        payload: {
-          model: normalized.model,
-          messages: [
-            { role: 'system', content: RECALC_SYSTEM_PROMPT },
-            { role: 'user', content: userContent },
-          ],
-          temperature: 0.2,
-        },
-      },
-      signal
-    );
-  } catch (err) {
-    if (signal?.aborted || isAbortError(err)) {
-      return { ok: false, aborted: true, message: '已取消本次 AI 重算' };
-    }
-    return {
-      ok: false,
-      message: '网络异常：请求中断或无法连接到 /api 代理服务，请检查网络后重试',
-    };
-  }
-
-  if (!response.ok) {
-    const message = await formatRecognitionHttpError(response);
-    return { ok: false, message };
-  }
-
-  let data: ChatCompletionResponse;
-  try {
-    data = (await response.json()) as ChatCompletionResponse;
-  } catch {
-    return {
-      ok: false,
-      message: 'AI 重算返回结果格式无法解析，请重试',
-    };
-  }
-
-  const assistantText = extractAssistantText(data);
-  if (!assistantText) {
-    return {
-      ok: false,
-      message: 'AI 重算未返回有效内容，请重试',
-    };
-  }
-
-  const items = parseRecognitionOutput(assistantText);
-  if (!items) {
-    return {
-      ok: false,
-      message: 'AI 重算返回的营养成分数据无法解析，请重试或手动调整',
-    };
-  }
-
-  return { ok: true, items };
+  return requestAiItems({
+    config,
+    systemPrompt: RECALC_SYSTEM_PROMPT,
+    userContent,
+    signal,
+    timeoutMs,
+    messages: {
+      cancelled: '已取消本次 AI 重算',
+      invalidJson: 'AI 重算返回结果格式无法解析，请重试',
+      emptyContent: 'AI 重算未返回有效内容，请重试',
+      unparseableNutrition: 'AI 重算返回的营养成分数据无法解析，请重试或手动调整',
+    },
+  });
 }

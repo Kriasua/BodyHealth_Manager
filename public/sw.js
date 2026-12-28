@@ -24,11 +24,56 @@ function isCacheableResponse(response) {
   );
 }
 
+function extractSameOriginAssetsFromHtml(html) {
+  const discovered = new Set();
+  const shellSet = new Set(APP_SHELL_ASSETS);
+  const tagPattern =
+    /<(?:script\b[^>]*\bsrc|link\b[^>]*\bhref)\s*=\s*["']([^"']+)["']/gi;
+
+  let match;
+  while ((match = tagPattern.exec(html)) !== null) {
+    const rawUrl = match[1];
+    if (!rawUrl) continue;
+
+    let resolved;
+    try {
+      resolved = new URL(rawUrl, self.location.origin);
+    } catch {
+      continue;
+    }
+
+    if (resolved.origin !== self.location.origin) {
+      continue;
+    }
+    if (isApiPath(resolved.pathname)) {
+      continue;
+    }
+
+    const assetPath = `${resolved.pathname}${resolved.search}`;
+    if (!shellSet.has(assetPath)) {
+      discovered.add(assetPath);
+    }
+  }
+
+  return Array.from(discovered);
+}
+
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches
       .open(STATIC_CACHE_NAME)
-      .then((cache) => cache.addAll(APP_SHELL_ASSETS))
+      .then(async (cache) => {
+        await cache.addAll(APP_SHELL_ASSETS);
+
+        const indexResponse = await fetch('/index.html');
+        if (indexResponse && indexResponse.ok) {
+          const html = await indexResponse.text();
+          const discoveredAssets = extractSameOriginAssetsFromHtml(html);
+          if (discoveredAssets.length > 0) {
+            await cache.addAll(discoveredAssets);
+          }
+        }
+      })
       .then(() => self.skipWaiting())
   );
 });
