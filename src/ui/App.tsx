@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { isByokConfigured } from '../api/byokClient';
 import {
   computeDailySummary,
   DEFAULT_DAILY_TARGET,
@@ -6,8 +7,14 @@ import {
   recommendMealType,
   sumFoodItemsNutrition,
 } from '../domain/nutrition';
-import type { DailyTarget, Meal, RecognitionDraft } from '../domain/types';
+import type {
+  ByokConfig,
+  DailyTarget,
+  Meal,
+  RecognitionDraft,
+} from '../domain/types';
 import { createIndexedDbRepository } from '../storage/db';
+import { ByokSettingsSection } from './ByokSettingsSection';
 import { DailySummaryCard } from './DailySummaryCard';
 import { DailyTargetSettingsSection } from './DailyTargetSettingsSection';
 import { createBlankFoodItem, DraftEditorModal } from './DraftEditorModal';
@@ -36,6 +43,8 @@ export function App({
   );
   const [target, setTarget] = useState<DailyTarget>(DEFAULT_DAILY_TARGET);
   const [meals, setMeals] = useState<Meal[]>([]);
+  const [byokConfig, setByokConfig] = useState<ByokConfig | null>(null);
+  const [showAiConfigPrompt, setShowAiConfigPrompt] = useState(false);
   const [activeDraft, setActiveDraft] = useState<RecognitionDraft | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -47,15 +56,20 @@ export function App({
       try {
         setIsLoading(true);
         setError(null);
-        const currentDailyTarget = await repository.getDailyTarget();
-        const snapshot = await repository.getTargetSnapshot(dateKey);
+        const [currentDailyTarget, snapshot, dayMeals, savedByok] =
+          await Promise.all([
+            repository.getDailyTarget(),
+            repository.getTargetSnapshot(dateKey),
+            repository.getMealsByDate(dateKey),
+            repository.getByokConfig(),
+          ]);
         const activeTarget = snapshot ? snapshot.target : currentDailyTarget;
-        const dayMeals = await repository.getMealsByDate(dateKey);
 
         if (!cancelled) {
           setDailyTarget(currentDailyTarget);
           setTarget(activeTarget);
           setMeals(dayMeals);
+          setByokConfig(savedByok);
           setIsLoading(false);
         }
       } catch (err) {
@@ -85,6 +99,7 @@ export function App({
   );
 
   function handleOpenManualDraft() {
+    setShowAiConfigPrompt(false);
     const currentNow = now();
     setActiveDraft({
       mealType: recommendMealType(currentNow),
@@ -92,6 +107,14 @@ export function App({
       timestamp: currentNow.toISOString(),
       items: [createBlankFoodItem()],
     });
+  }
+
+  function handleTriggerAiRecognition() {
+    if (!isByokConfigured(byokConfig)) {
+      setShowAiConfigPrompt(true);
+      return;
+    }
+    setShowAiConfigPrompt(false);
   }
 
   async function handleConfirmDraft(draft: RecognitionDraft) {
@@ -129,6 +152,19 @@ export function App({
     setTarget(viewedSnapshot ? viewedSnapshot.target : savedTarget);
   }
 
+  async function handleSaveByokConfig(config: ByokConfig) {
+    await repository.saveByokConfig(config);
+    setByokConfig(config);
+    if (isByokConfigured(config)) {
+      setShowAiConfigPrompt(false);
+    }
+  }
+
+  async function handleClearByokConfig() {
+    await repository.clearByokConfig();
+    setByokConfig(null);
+  }
+
   return (
     <div className="app-shell">
       <header className="app-header">
@@ -137,13 +173,22 @@ export function App({
           <p className="app-date">{dateKey}</p>
         </div>
         {activeTab === 'daily' && (
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={handleOpenManualDraft}
-          >
-            手动记录
-          </button>
+          <div className="header-actions">
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={handleTriggerAiRecognition}
+            >
+              AI 识别
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={handleOpenManualDraft}
+            >
+              手动记录
+            </button>
+          </div>
         )}
       </header>
 
@@ -160,7 +205,10 @@ export function App({
           type="button"
           className={`nav-tab ${activeTab === 'settings' ? 'nav-tab--active' : ''}`}
           aria-current={activeTab === 'settings' ? 'page' : undefined}
-          onClick={() => setActiveTab('settings')}
+          onClick={() => {
+            setShowAiConfigPrompt(false);
+            setActiveTab('settings');
+          }}
         >
           设置
         </button>
@@ -177,6 +225,34 @@ export function App({
           <div className="loading-state">正在加载本地记录...</div>
         ) : activeTab === 'daily' ? (
           <>
+            {showAiConfigPrompt && (
+              <div className="alert-warning" role="alert">
+                <span>
+                  尚未配置 API Key，请先前往设置页填写模型服务配置后再使用 AI
+                  识别。
+                </span>
+                <div className="guidance-actions">
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-compact"
+                    onClick={() => {
+                      setShowAiConfigPrompt(false);
+                      setActiveTab('settings');
+                    }}
+                  >
+                    前往设置
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    onClick={() => setShowAiConfigPrompt(false)}
+                  >
+                    稍后再说
+                  </button>
+                </div>
+              </div>
+            )}
+
             <DailySummaryCard summary={summary} />
             <MealList meals={meals} />
           </>
@@ -185,6 +261,11 @@ export function App({
             <DailyTargetSettingsSection
               dailyTarget={dailyTarget}
               onSave={handleSaveDailyTarget}
+            />
+            <ByokSettingsSection
+              config={byokConfig}
+              onSave={handleSaveByokConfig}
+              onClear={handleClearByokConfig}
             />
           </div>
         )}
