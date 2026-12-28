@@ -16,11 +16,17 @@ import type {
   RecognitionDraft,
 } from '../domain/types';
 import { useOnlineStatus } from '../pwa/useOnlineStatus';
+import {
+  type BackupPayload,
+  type BackupRestoreStrategy,
+  createBackupPayload,
+} from '../storage/backup';
 import { createIndexedDbRepository } from '../storage/db';
 import {
   AiRecognitionModal,
   type AiRecognitionResult,
 } from './AiRecognitionModal';
+import { BackupSettingsSection } from './BackupSettingsSection';
 import { ByokSettingsSection } from './ByokSettingsSection';
 import { DailySummaryCard } from './DailySummaryCard';
 import { DailyTargetSettingsSection } from './DailyTargetSettingsSection';
@@ -219,6 +225,31 @@ export function App({
     setTarget(viewedSnapshot ? viewedSnapshot.target : savedTarget);
   }
 
+  async function handleExportBackup() {
+    const snapshot = await repository.exportBackupData();
+    return createBackupPayload(snapshot, now());
+  }
+
+  async function handleRestoreBackup(
+    backup: BackupPayload,
+    strategy: BackupRestoreStrategy
+  ) {
+    await repository.restoreBackupData(
+      {
+        dailyTarget: backup.dailyTarget,
+        targetSnapshots: backup.targetSnapshots,
+        meals: backup.meals,
+      },
+      strategy
+    );
+    const updatedDailyTarget = await repository.getDailyTarget();
+    const updatedSnapshot = await repository.getTargetSnapshot(dateKey);
+    const updatedMeals = await repository.getMealsByDate(dateKey);
+    setDailyTarget(updatedDailyTarget);
+    setTarget(updatedSnapshot ? updatedSnapshot.target : updatedDailyTarget);
+    setMeals(updatedMeals);
+  }
+
   async function handleSaveByokConfig(config: ByokConfig) {
     await repository.saveByokConfig(config);
     setByokConfig(config);
@@ -335,6 +366,11 @@ export function App({
               config={byokConfig}
               onSave={handleSaveByokConfig}
               onClear={handleClearByokConfig}
+            />
+            <BackupSettingsSection
+              onExportBackup={handleExportBackup}
+              onRestoreBackup={handleRestoreBackup}
+              now={now}
             />
           </div>
         )}

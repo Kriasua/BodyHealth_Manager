@@ -22,6 +22,14 @@ interface SettingsRecord<T> {
   value: T;
 }
 
+export interface BackupDataSnapshot {
+  dailyTarget: DailyTarget;
+  targetSnapshots: TargetSnapshot[];
+  meals: Meal[];
+}
+
+export type BackupRestoreStrategy = 'overwrite' | 'merge';
+
 export interface StorageRepository {
   getDailyTarget(): Promise<DailyTarget>;
   saveDailyTarget(target: DailyTarget, todayDateKey?: string): Promise<void>;
@@ -35,6 +43,11 @@ export interface StorageRepository {
   deleteMeal(id: string): Promise<void>;
   getByokConfig(): Promise<ByokConfig | null>;
   saveByokConfig(config: ByokConfig): Promise<void>;
+  exportBackupData(): Promise<BackupDataSnapshot>;
+  restoreBackupData(
+    data: BackupDataSnapshot,
+    strategy: BackupRestoreStrategy
+  ): Promise<void>;
   clearByokConfig(): Promise<void>;
   close(): void;
 }
@@ -217,6 +230,115 @@ export function createIndexedDbRepository(
     await transactionDone(tx);
   }
 
+  async function exportBackupData(): Promise<BackupDataSnapshot> {
+    const db = await getDb();
+    const tx = db.transaction(
+      [STORE_SETTINGS, STORE_TARGET_SNAPSHOTS, STORE_MEALS],
+      'readonly'
+    );
+    const [targetRecord, rawSnapshots, rawMeals] = await Promise.all([
+      requestToPromise(
+        tx.objectStore(STORE_SETTINGS).get(KEY_DAILY_TARGET)
+      ) as Promise<SettingsRecord<DailyTarget> | undefined>,
+      requestToPromise(
+        tx.objectStore(STORE_TARGET_SNAPSHOTS).getAll()
+      ) as Promise<TargetSnapshot[]>,
+      requestToPromise(tx.objectStore(STORE_MEALS).getAll()) as Promise<Meal[]>,
+    ]);
+
+    const dailyTarget = normalizeNutrition(
+      targetRecord?.value ?? DEFAULT_DAILY_TARGET
+    );
+    const targetSnapshots = rawSnapshots
+      .map((snapshot) => ({
+        dateKey: snapshot.dateKey,
+        target: normalizeNutrition(snapshot.target),
+      }))
+      .sort((a, b) => a.dateKey.localeCompare(b.dateKey));
+    const meals = [...rawMeals].sort((a, b) =>
+      a.dateKey !== b.dateKey
+        ? a.dateKey.localeCompare(b.dateKey)
+        : a.timestamp.localeCompare(b.timestamp)
+    );
+
+    return {
+      dailyTarget,
+      targetSnapshots,
+      meals,
+    };
+  }
+
+  async function restoreBackupData(
+    data: BackupDataSnapshot,
+    strategy: BackupRestoreStrategy
+  ): Promise<void> {
+    const db = await getDb();
+    const tx = db.transaction(
+      [STORE_MEALS, STORE_TARGET_SNAPSHOTS, STORE_SETTINGS],
+      'readwrite'
+    );
+    const mealStore = tx.objectStore(STORE_MEALS);
+    const snapshotStore = tx.objectStore(STORE_TARGET_SNAPSHOTS);
+    const settingsStore = tx.objectStore(STORE_SETTINGS);
+
+    const normalizedDailyTarget = normalizeNutrition(data.dailyTarget);
+
+    if (strategy === 'overwrite') {
+      mealStore.clear();
+      snapshotStore.clear();
+      settingsStore.put({
+        key: KEY_DAILY_TARGET,
+        value: normalizedDailyTarget,
+      } satisfies SettingsRecord<DailyTarget>);
+      for (const snapshot of data.targetSnapshots) {
+        snapshotStore.put({
+          dateKey: snapshot.dateKey,
+          target: normalizeNutrition(snapshot.target),
+        } satisfies TargetSnapshot);
+      }
+      for (const meal of data.meals) {
+        mealStore.put(meal);
+      }
+    } else {
+      const mealKeysReq = mealStore.getAllKeys();
+      mealKeysReq.onsuccess = () => {
+        const existingMealIds = new Set(mealKeysReq.result.map(String));
+        for (const meal of data.meals) {
+          if (!existingMealIds.has(meal.id)) {
+            mealStore.put(meal);
+            existingMealIds.add(meal.id);
+          }
+        }
+      };
+
+      const snapshotKeysReq = snapshotStore.getAllKeys();
+      snapshotKeysReq.onsuccess = () => {
+        const existingDateKeys = new Set(snapshotKeysReq.result.map(String));
+        for (const snapshot of data.targetSnapshots) {
+          if (!existingDateKeys.has(snapshot.dateKey)) {
+            snapshotStore.put({
+              dateKey: snapshot.dateKey,
+              target: normalizeNutrition(snapshot.target),
+            } satisfies TargetSnapshot);
+            existingDateKeys.add(snapshot.dateKey);
+          }
+        }
+      };
+
+      const dailyTargetReq = settingsStore.get(KEY_DAILY_TARGET);
+      dailyTargetReq.onsuccess = () => {
+        if (!dailyTargetReq.result) {
+          settingsStore.put({
+            key: KEY_DAILY_TARGET,
+            value: normalizedDailyTarget,
+          } satisfies SettingsRecord<DailyTarget>);
+        }
+      };
+    }
+
+    await transactionDone(tx);
+  }
+
   async function clearByokConfig(): Promise<void> {
     const db = await getDb();
     const tx = db.transaction(STORE_SETTINGS, 'readwrite');
@@ -241,6 +363,8 @@ export function createIndexedDbRepository(
     deleteMeal,
     getByokConfig,
     saveByokConfig,
+    exportBackupData,
+    restoreBackupData,
     clearByokConfig,
     close,
   };
