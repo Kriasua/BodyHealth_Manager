@@ -135,11 +135,10 @@ describe('Manual meal logging and daily summary (PWA + IndexedDB)', () => {
     await user.click(within(dialog).getByRole('button', { name: '确认入账' }));
 
     // Dialog closes, meal appears under 早餐 section, daily summary updates
+    const breakfastGroup = await screen.findByRole('region', { name: '早餐' });
     expect(
       screen.queryByRole('dialog', { name: '识别草稿' })
     ).not.toBeInTheDocument();
-
-    const breakfastGroup = await screen.findByRole('region', { name: '早餐' });
     expect(breakfastGroup).toHaveTextContent('燕麦牛奶');
     expect(breakfastGroup).toHaveTextContent(/600\s*kcal/);
 

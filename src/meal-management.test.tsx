@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { createIndexedDbRepository } from './storage/db';
@@ -295,6 +295,7 @@ describe('Meal management and date navigation (PWA + IndexedDB)', () => {
       within(detailDialog).getByRole('button', { name: '保存修改' })
     );
 
+    const dinnerGroup = await screen.findByRole('region', { name: '晚餐' });
     expect(
       screen.queryByRole('dialog', { name: '餐食详情' })
     ).not.toBeInTheDocument();
@@ -302,7 +303,6 @@ describe('Meal management and date navigation (PWA + IndexedDB)', () => {
       screen.queryByRole('region', { name: '午餐' })
     ).not.toBeInTheDocument();
 
-    const dinnerGroup = await screen.findByRole('region', { name: '晚餐' });
     expect(dinnerGroup).toHaveTextContent('鸡胸肉、红薯');
     expect(dinnerGroup).toHaveTextContent('19:15');
     expect(dinnerGroup).toHaveTextContent(/430\s*kcal/);
@@ -362,9 +362,11 @@ describe('Meal management and date navigation (PWA + IndexedDB)', () => {
     );
 
     // Original date (2026-05-15) no longer has the meal and summary is 0
-    expect(
-      screen.queryByRole('region', { name: '早餐' })
-    ).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(
+        screen.queryByRole('region', { name: '早餐' })
+      ).not.toBeInTheDocument();
+    });
     expect(screen.getByRole('region', { name: '每日汇总' })).toHaveTextContent(
       /0\s*\/\s*2000\s*kcal/
     );
@@ -463,9 +465,11 @@ describe('Meal management and date navigation (PWA + IndexedDB)', () => {
       within(detailDialog).getByRole('button', { name: '确认删除' })
     );
 
-    expect(
-      screen.queryByRole('dialog', { name: '餐食详情' })
-    ).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(
+        screen.queryByRole('dialog', { name: '餐食详情' })
+      ).not.toBeInTheDocument();
+    });
     expect(
       screen.queryByRole('region', { name: '加餐' })
     ).not.toBeInTheDocument();

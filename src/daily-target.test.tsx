@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { App } from './ui/App';
@@ -148,6 +148,7 @@ describe('Daily target settings and target snapshot preservation (PWA + IndexedD
     await user.clear(within(card).getByLabelText('脂肪 (g)'));
     await user.type(within(card).getByLabelText('脂肪 (g)'), '60');
     await user.click(within(dialog).getByRole('button', { name: '确认入账' }));
+    await waitFor(() => expect(dialog).not.toBeInTheDocument());
 
     const summaryBefore = await screen.findByRole('region', { name: '每日汇总' });
     expect(summaryBefore).toHaveTextContent(/1700\s*\/\s*2000\s*kcal/);
@@ -206,6 +207,7 @@ describe('Daily target settings and target snapshot preservation (PWA + IndexedD
     await user.clear(within(card).getByLabelText('脂肪 (g)'));
     await user.type(within(card).getByLabelText('脂肪 (g)'), '50');
     await user.click(within(dialog).getByRole('button', { name: '确认入账' }));
+    await waitFor(() => expect(dialog).not.toBeInTheDocument());
 
     const day1Summary = await screen.findByRole('region', { name: '每日汇总' });
     expect(day1Summary).toHaveTextContent(/1800\s*\/\s*2000\s*kcal/);
