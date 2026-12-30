@@ -39,6 +39,8 @@ export interface Meal {
 
 export type DailyTarget = Nutrition;
 
+export type ThemePreference = 'system' | 'light' | 'dark';
+
 export interface TargetSnapshot {
   dateKey: string;
   target: DailyTarget;

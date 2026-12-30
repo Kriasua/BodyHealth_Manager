@@ -35,6 +35,8 @@ import { DraftEditorModal } from './DraftEditorModal';
 import { createBlankFoodItem } from './foodItemForm';
 import { MealDetailModal } from './MealDetailModal';
 import { MealList } from './MealList';
+import { ThemeSettingsSection, ThemeToggle } from './ThemeControls';
+import { useTheme } from './useTheme';
 import './styles.css';
 
 export interface AppProps {
@@ -51,6 +53,8 @@ export function App({
   initialDateKey,
 }: AppProps) {
   const repository = useMemo(() => createIndexedDbRepository(dbName), [dbName]);
+  const { theme, preference, changeTheme, error: themeError } =
+    useTheme(repository);
   const isOnline = useOnlineStatus();
   const todayDateKey = getLocalDateKey(now());
   const [dateKey, setDateKey] = useState<string>(
@@ -270,6 +274,7 @@ export function App({
         <div className="app-header-main">
           <h1 className="app-title">Calorie Calculator</h1>
         </div>
+        <ThemeToggle value={theme} onChange={changeTheme} />
       </header>
 
       <nav className="app-nav" aria-label="主导航">
@@ -316,6 +321,12 @@ export function App({
           </div>
         )}
 
+        {themeError && (
+          <div className="alert-warning" role="alert">
+            {themeError}
+          </div>
+        )}
+
         {error && (
           <div className="alert-error" role="alert">
             {error}
@@ -359,6 +370,7 @@ export function App({
           </>
         ) : (
           <div className="settings-view">
+            <ThemeSettingsSection value={preference} onChange={changeTheme} />
             <DailyTargetSettingsSection
               dailyTarget={dailyTarget}
               onSave={handleSaveDailyTarget}

@@ -4,6 +4,7 @@ import type {
   DailyTarget,
   Meal,
   TargetSnapshot,
+  ThemePreference,
 } from '../domain/types';
 
 export const DEFAULT_DB_NAME = 'CalorieCalculatorDB';
@@ -16,6 +17,7 @@ const INDEX_MEALS_BY_DATE = 'by-dateKey';
 
 const KEY_DAILY_TARGET = 'dailyTarget';
 const KEY_BYOK_CONFIG = 'byokConfig';
+const KEY_THEME = 'theme';
 
 interface SettingsRecord<T> {
   key: string;
@@ -31,6 +33,8 @@ export interface BackupDataSnapshot {
 export type BackupRestoreStrategy = 'overwrite' | 'merge';
 
 export interface StorageRepository {
+  getTheme(): Promise<ThemePreference>;
+  saveTheme(theme: ThemePreference): Promise<void>;
   getDailyTarget(): Promise<DailyTarget>;
   saveDailyTarget(target: DailyTarget, todayDateKey?: string): Promise<void>;
   getTargetSnapshot(dateKey: string): Promise<TargetSnapshot | null>;
@@ -106,6 +110,26 @@ export function createIndexedDbRepository(
       dbPromise = openDatabase(dbName);
     }
     return dbPromise;
+  }
+
+  async function getTheme(): Promise<ThemePreference> {
+    const db = await getDb();
+    const tx = db.transaction(STORE_SETTINGS, 'readonly');
+    const record = (await requestToPromise(
+      tx.objectStore(STORE_SETTINGS).get(KEY_THEME)
+    )) as SettingsRecord<ThemePreference> | undefined;
+    const theme = record?.value;
+    return theme === 'dark' || theme === 'light' ? theme : 'system';
+  }
+
+  async function saveTheme(theme: ThemePreference): Promise<void> {
+    const db = await getDb();
+    const tx = db.transaction(STORE_SETTINGS, 'readwrite');
+    tx.objectStore(STORE_SETTINGS).put({
+      key: KEY_THEME,
+      value: theme,
+    } satisfies SettingsRecord<ThemePreference>);
+    await transactionDone(tx);
   }
 
   async function getDailyTarget(): Promise<DailyTarget> {
@@ -352,6 +376,8 @@ export function createIndexedDbRepository(
   }
 
   return {
+    getTheme,
+    saveTheme,
     getDailyTarget,
     saveDailyTarget,
     getTargetSnapshot,
