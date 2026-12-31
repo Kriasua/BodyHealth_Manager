@@ -3,13 +3,19 @@ import type { DailySummary } from '../domain/types';
 
 interface DailySummaryCardProps {
   summary: DailySummary;
+  dailyExpenditure?: number;
+  onOpenProfile?: () => void;
 }
 
 function clampPercent(ratio: number): number {
   return Math.min(100, Math.max(0, Math.round(ratio * 100)));
 }
 
-export function DailySummaryCard({ summary }: DailySummaryCardProps) {
+export function DailySummaryCard({
+  summary,
+  dailyExpenditure,
+  onOpenProfile,
+}: DailySummaryCardProps) {
   const { consumed, target, remainingCalories, progress } = summary;
   const isOverCalories = remainingCalories < 0;
 
@@ -98,6 +104,15 @@ export function DailySummaryCard({ summary }: DailySummaryCardProps) {
           </div>
         ))}
       </div>
+      {onOpenProfile && (
+        <button type="button" className="energy-link" onClick={onOpenProfile}>
+          <span>每日消耗</span>
+          <strong>
+            {dailyExpenditure ? `约 ${dailyExpenditure} kcal/天` : '填写身体数据'}
+            <span aria-hidden="true"> ›</span>
+          </strong>
+        </button>
+      )}
     </section>
   );
 }

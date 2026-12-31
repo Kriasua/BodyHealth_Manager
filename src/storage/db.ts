@@ -1,3 +1,4 @@
+import { readBodyProfile, type BodyProfile } from '../domain/energy';
 import { DEFAULT_DAILY_TARGET, normalizeNutrition } from '../domain/nutrition';
 import type {
   ByokConfig,
@@ -18,6 +19,7 @@ const INDEX_MEALS_BY_DATE = 'by-dateKey';
 const KEY_DAILY_TARGET = 'dailyTarget';
 const KEY_BYOK_CONFIG = 'byokConfig';
 const KEY_THEME = 'theme';
+const KEY_BODY_PROFILE = 'bodyProfile';
 
 interface SettingsRecord<T> {
   key: string;
@@ -33,6 +35,8 @@ export interface BackupDataSnapshot {
 export type BackupRestoreStrategy = 'overwrite' | 'merge';
 
 export interface StorageRepository {
+  getBodyProfile(): Promise<BodyProfile | null>;
+  saveBodyProfile(profile: BodyProfile | null): Promise<void>;
   getTheme(): Promise<ThemePreference>;
   saveTheme(theme: ThemePreference): Promise<void>;
   getDailyTarget(): Promise<DailyTarget>;
@@ -110,6 +114,30 @@ export function createIndexedDbRepository(
       dbPromise = openDatabase(dbName);
     }
     return dbPromise;
+  }
+
+  async function getBodyProfile(): Promise<BodyProfile | null> {
+    const db = await getDb();
+    const tx = db.transaction(STORE_SETTINGS, 'readonly');
+    const record = (await requestToPromise(
+      tx.objectStore(STORE_SETTINGS).get(KEY_BODY_PROFILE)
+    )) as SettingsRecord<BodyProfile> | undefined;
+    return readBodyProfile(record?.value);
+  }
+
+  async function saveBodyProfile(profile: BodyProfile | null): Promise<void> {
+    const db = await getDb();
+    const tx = db.transaction(STORE_SETTINGS, 'readwrite');
+    const settings = tx.objectStore(STORE_SETTINGS);
+    if (profile) {
+      settings.put({
+        key: KEY_BODY_PROFILE,
+        value: profile,
+      } satisfies SettingsRecord<BodyProfile>);
+    } else {
+      settings.delete(KEY_BODY_PROFILE);
+    }
+    await transactionDone(tx);
   }
 
   async function getTheme(): Promise<ThemePreference> {
@@ -376,6 +404,8 @@ export function createIndexedDbRepository(
   }
 
   return {
+    getBodyProfile,
+    saveBodyProfile,
     getTheme,
     saveTheme,
     getDailyTarget,

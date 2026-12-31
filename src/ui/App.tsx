@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { isByokConfigured } from '../api/byokClient';
+import { estimateEnergy, type BodyProfile } from '../domain/energy';
 import {
   buildLocalTimestamp,
   computeDailySummary,
@@ -27,6 +28,7 @@ import {
   type AiRecognitionResult,
 } from './AiRecognitionModal';
 import { BackupSettingsSection } from './BackupSettingsSection';
+import { BodyProfileSettingsSection } from './BodyProfileSettingsSection';
 import { ByokSettingsSection } from './ByokSettingsSection';
 import { DailySummaryCard } from './DailySummaryCard';
 import { DailyTargetSettingsSection } from './DailyTargetSettingsSection';
@@ -67,6 +69,10 @@ export function App({
   const [target, setTarget] = useState<DailyTarget>(DEFAULT_DAILY_TARGET);
   const [meals, setMeals] = useState<Meal[]>([]);
   const [byokConfig, setByokConfig] = useState<ByokConfig | null>(null);
+  const [profile, setProfile] = useState<BodyProfile | null>(null);
+  const dailyExpenditure = profile
+    ? estimateEnergy(profile).dailyCalories
+    : undefined;
   const [showAiConfigPrompt, setShowAiConfigPrompt] = useState(false);
   const [showAiModal, setShowAiModal] = useState(false);
   const [activeDraft, setActiveDraft] = useState<RecognitionDraft | null>(null);
@@ -88,12 +94,13 @@ export function App({
       try {
         setIsLoading(true);
         setError(null);
-        const [currentDailyTarget, snapshot, dayMeals, savedByok] =
+        const [currentDailyTarget, snapshot, dayMeals, savedByok, savedProfile] =
           await Promise.all([
             repository.getDailyTarget(),
             repository.getTargetSnapshot(dateKey),
             repository.getMealsByDate(dateKey),
             repository.getByokConfig(),
+            repository.getBodyProfile(),
           ]);
         const activeTarget = snapshot ? snapshot.target : currentDailyTarget;
 
@@ -102,6 +109,7 @@ export function App({
           setTarget(activeTarget);
           setMeals(dayMeals);
           setByokConfig(savedByok);
+          setProfile(savedProfile);
           setIsLoading(false);
         }
       } catch (err) {
@@ -221,6 +229,17 @@ export function App({
     setSelectedMeal(null);
   }
 
+  function openSettings() {
+    setShowAiConfigPrompt(false);
+    setOfflineAiNotice(null);
+    setActiveTab('settings');
+  }
+
+  async function handleSaveProfile(next: BodyProfile | null) {
+    await repository.saveBodyProfile(next);
+    setProfile(next);
+  }
+
   async function handleSaveDailyTarget(nextTarget: DailyTarget) {
     const currentTodayKey = getLocalDateKey(now());
     await repository.saveDailyTarget(nextTarget, currentTodayKey);
@@ -290,11 +309,7 @@ export function App({
           type="button"
           className={`nav-tab ${activeTab === 'settings' ? 'nav-tab--active' : ''}`}
           aria-current={activeTab === 'settings' ? 'page' : undefined}
-          onClick={() => {
-            setShowAiConfigPrompt(false);
-            setOfflineAiNotice(null);
-            setActiveTab('settings');
-          }}
+          onClick={openSettings}
         >
           设置
         </button>
@@ -347,10 +362,7 @@ export function App({
                   <button
                     type="button"
                     className="btn btn-primary btn-compact"
-                    onClick={() => {
-                      setShowAiConfigPrompt(false);
-                      setActiveTab('settings');
-                    }}
+                    onClick={openSettings}
                   >
                     前往设置
                   </button>
@@ -365,14 +377,25 @@ export function App({
               </div>
             )}
 
-            <DailySummaryCard summary={summary} />
+            <DailySummaryCard
+              summary={summary}
+              dailyExpenditure={dailyExpenditure}
+              onOpenProfile={dateKey === todayDateKey ? openSettings : undefined}
+            />
             <MealList meals={meals} onSelectMeal={setSelectedMeal} />
           </>
         ) : (
           <div className="settings-view">
             <ThemeSettingsSection value={preference} onChange={changeTheme} />
+            <BodyProfileSettingsSection
+              profile={profile}
+              byokConfig={byokConfig}
+              isOnline={isOnline}
+              onSave={handleSaveProfile}
+            />
             <DailyTargetSettingsSection
               dailyTarget={dailyTarget}
+              dailyExpenditure={dailyExpenditure}
               onSave={handleSaveDailyTarget}
             />
             <ByokSettingsSection

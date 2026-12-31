@@ -1,5 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { recognizeFoodWithAi } from '../api/recognitionClient';
+import {
+  recognizeBodyMeasurements,
+  recognizeFoodWithAi,
+} from '../api/recognitionClient';
+import type { BodyMeasurements } from '../domain/energy';
 import type { ByokConfig, FoodItem } from '../domain/types';
 import {
   compressMealImage,
@@ -11,17 +15,18 @@ export interface AiRecognitionResult {
   thumbnailDataUrl?: string;
 }
 
-interface AiRecognitionModalProps {
+type AiRecognitionModalProps = {
   byokConfig: ByokConfig;
   onClose: () => void;
-  onRecognized: (result: AiRecognitionResult) => void;
-}
+} & (
+  | { mode?: 'meal'; onRecognized: (result: AiRecognitionResult) => void }
+  | { mode: 'profile'; onRecognized: (data: Partial<BodyMeasurements>) => void }
+);
 
-export function AiRecognitionModal({
-  byokConfig,
-  onClose,
-  onRecognized,
-}: AiRecognitionModalProps) {
+export function AiRecognitionModal(props: AiRecognitionModalProps) {
+  const { byokConfig, onClose } = props;
+  const isProfile = props.mode === 'profile';
+  const title = isProfile ? '识图填入身体数据' : 'AI 识别';
   const [selectedImage, setSelectedImage] =
     useState<CompressedMealImage | null>(null);
   const [selectedFileName, setSelectedFileName] = useState<string>('');
@@ -47,6 +52,7 @@ export function AiRecognitionModal({
 
     setErrorMessage(null);
     setStatusMessage(null);
+    setSelectedImage(null);
     setIsCompressing(true);
 
     try {
@@ -80,8 +86,10 @@ export function AiRecognitionModal({
   async function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
 
-    if (!selectedImage && !textNote.trim()) {
-      setErrorMessage('请先拍照、从相册选图或输入文字描述');
+    if (!selectedImage && (isProfile || !textNote.trim())) {
+      setErrorMessage(
+        isProfile ? '请先选择图片' : '请先拍照、从相册选图或输入文字描述'
+      );
       return;
     }
 
@@ -93,6 +101,23 @@ export function AiRecognitionModal({
     abortControllerRef.current = controller;
 
     try {
+      if (props.mode === 'profile') {
+        if (!selectedImage) return;
+        const result = await recognizeBodyMeasurements(
+          byokConfig,
+          selectedImage.uploadDataUrl,
+          controller.signal
+        );
+        if (controller.signal.aborted) {
+          setStatusMessage('已取消识别');
+        } else if (result.ok) {
+          props.onRecognized(result.measurements);
+        } else {
+          setErrorMessage(result.message);
+        }
+        return;
+      }
+
       const outcome = await recognizeFoodWithAi(
         byokConfig,
         {
@@ -103,7 +128,7 @@ export function AiRecognitionModal({
       );
 
       if (outcome.ok) {
-        onRecognized({
+        props.onRecognized({
           items: outcome.items,
           thumbnailDataUrl: selectedImage?.thumbnailDataUrl,
         });
@@ -126,7 +151,7 @@ export function AiRecognitionModal({
   const canSubmit =
     !isCompressing &&
     !isRecognizing &&
-    (Boolean(selectedImage) || textNote.trim().length > 0);
+    (Boolean(selectedImage) || (!isProfile && textNote.trim().length > 0));
 
   return (
     <div className="modal-backdrop">
@@ -134,10 +159,10 @@ export function AiRecognitionModal({
         className="modal-sheet"
         role="dialog"
         aria-modal="true"
-        aria-label="AI 识别"
+        aria-label={title}
       >
         <div className="modal-header">
-          <h2 className="section-title">AI 识别</h2>
+          <h2 className="section-title">{title}</h2>
           <button
             type="button"
             className="btn btn-ghost"
@@ -148,6 +173,12 @@ export function AiRecognitionModal({
         </div>
 
         <form className="draft-form" onSubmit={handleSubmit}>
+          {isProfile && (
+            <p className="settings-hint">
+              请选择标有身体数据的体检报告或健康截图，先遮住姓名、证件号等隐私信息。
+              点击「开始识别」后，图片会发送至你配置的模型服务。应用不会保存图片。
+            </p>
+          )}
           <div className="ai-photo-actions">
             <label className="btn btn-secondary ai-upload-btn">
               <span>拍照识别</span>
@@ -185,7 +216,7 @@ export function AiRecognitionModal({
             <div className="ai-preview-card">
               <img
                 src={selectedImage.thumbnailDataUrl}
-                alt="待识别餐食照片"
+                alt={isProfile ? '待识别身体数据图片' : '待识别餐食照片'}
                 className="ai-preview-image"
               />
               <div className="ai-preview-meta">
@@ -202,24 +233,28 @@ export function AiRecognitionModal({
             </div>
           )}
 
-          <label className="input-field">
-            <span>文字描述或补充说明</span>
-            <textarea
-              className="ai-note-textarea"
-              rows={3}
-              value={textNote}
-              onChange={(e) => {
-                setTextNote(e.target.value);
-                setErrorMessage(null);
-              }}
-              placeholder="例如：一碗牛肉面加一个煎蛋，或补充“少油、米饭只吃了一半”"
-              disabled={isRecognizing}
-            />
-          </label>
+          {!isProfile && (
+            <label className="input-field">
+              <span>文字描述或补充说明</span>
+              <textarea
+                className="ai-note-textarea"
+                rows={3}
+                value={textNote}
+                onChange={(e) => {
+                  setTextNote(e.target.value);
+                  setErrorMessage(null);
+                }}
+                placeholder="例如：一碗牛肉面加一个煎蛋，或补充“少油、米饭只吃了一半”"
+                disabled={isRecognizing}
+              />
+            </label>
+          )}
 
           {isRecognizing && (
             <div className="ai-loading-box" role="status">
-              <span>正在识别食物营养成分...</span>
+              <span>
+                {isProfile ? '正在识别身体数据...' : '正在识别食物营养成分...'}
+              </span>
               <button
                 type="button"
                 className="btn btn-secondary btn-compact"

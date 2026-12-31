@@ -4,6 +4,7 @@ import type { DailyTarget } from '../domain/types';
 
 export interface DailyTargetSettingsSectionProps {
   dailyTarget: DailyTarget;
+  dailyExpenditure?: number;
   onSave: (nextTarget: DailyTarget) => Promise<void>;
 }
 
@@ -71,6 +72,7 @@ function toInputs(target: DailyTarget): TargetDraftInputs {
 
 export function DailyTargetSettingsSection({
   dailyTarget,
+  dailyExpenditure,
   onSave,
 }: DailyTargetSettingsSectionProps) {
   const [inputs, setInputs] = useState<TargetDraftInputs>(() =>
@@ -126,6 +128,16 @@ export function DailyTargetSettingsSection({
       </div>
 
       <form className="settings-form" onSubmit={handleSubmit} noValidate>
+        {dailyExpenditure !== undefined && (
+          <button
+            type="button"
+            className="btn btn-secondary"
+            disabled={isSaving || inputs.calories === String(dailyExpenditure)}
+            onClick={() => handleChange('calories', String(dailyExpenditure))}
+          >
+            按每日消耗填入 {dailyExpenditure} kcal
+          </button>
+        )}
         <div className="nutrition-inputs">
           <label className="input-field">
             <span>热量目标 (kcal)</span>

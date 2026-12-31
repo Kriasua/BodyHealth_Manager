@@ -76,7 +76,7 @@ export function ThemeSettingsSection({ value, onChange }: ThemeControlProps) {
               disabled={!value}
               onChange={() => onChange(choice.value)}
             />
-            <span className="theme-option">
+            <span className="choice-option">
               <ThemeIcon name={choice.value} />
               {choice.label}
             </span>
